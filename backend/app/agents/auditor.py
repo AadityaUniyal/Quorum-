@@ -64,6 +64,12 @@ def run_auditor_agent(category: DocumentCategory, extracted_fields: dict[str, An
 
             calculated_total = subtotal + tax + shipping - discount
             difference = abs(calculated_total - total)
+            # Tax-inclusive pricing ("price inclusive of GST/VAT"): the stated tax already sits inside the
+            # subtotal, so total = subtotal + shipping - discount. Same rule as smt_verifier.py, so the two
+            # arithmetic checks cannot disagree about one document.
+            inclusive_total = subtotal + shipping - discount
+            if difference > Decimal("0.05") and tax > 0 and abs(inclusive_total - total) <= Decimal("0.05"):
+                calculated_total, difference = inclusive_total, abs(inclusive_total - total)
 
             # Calculate the percentage delta relative to the stated total
             pct_delta = (difference / total) if total != Decimal("0") else Decimal("999.0")
@@ -131,6 +137,12 @@ def run_auditor_agent(category: DocumentCategory, extracted_fields: dict[str, An
 
             calculated_total = subtotal + tax + shipping - discount
             difference = abs(calculated_total - total)
+            # Tax-inclusive pricing ("price inclusive of GST/VAT"): the stated tax already sits inside the
+            # subtotal, so total = subtotal + shipping - discount. Same rule as smt_verifier.py, so the two
+            # arithmetic checks cannot disagree about one document.
+            inclusive_total = subtotal + shipping - discount
+            if difference > Decimal("0.05") and tax > 0 and abs(inclusive_total - total) <= Decimal("0.05"):
+                calculated_total, difference = inclusive_total, abs(inclusive_total - total)
             pct_delta = (difference / total) if total != Decimal("0") else Decimal("0")
             po_math_fields = [f for f in ["subtotal", "tax", "shipping", "discount", "total_amount"] if f in audits]
 

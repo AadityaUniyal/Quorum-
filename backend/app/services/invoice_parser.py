@@ -34,7 +34,9 @@ LABELS: list[tuple[str, str]] = [
     ("discount", r"(?:[a-z]+\s+)?discounts?|rebate"),
     ("shipping", r"shipping(?:\s*(?:/|&|and)\s*(?:freight|handling))?|freight|delivery\s+charges?|postage|handling"),
     ("tax", r"(?!(?:tax|vat|gst)\s*(?:id|no\.?|number|reg|registration|remit|code|invoice|exempt)\b)"
-            r"(?:(?:sales|state|service|total)\s+)?tax(?:es)?(?:\s*\([^)]*\))?|vat(?:\s*\([^)]*\))?|[cis]?gst(?:\s*\([^)]*\))?"),
+            r"(?:(?:(?:sales|state|service|total)\s+)?tax(?:es)?(?:\s*\([^)]*\))?|vat(?:\s*\([^)]*\))?|[cis]?gst(?:\s*\([^)]*\))?)"
+            # an inline rate ("Sales tax 8%", "VAT 20 %", "GST @ 6%") is part of the label, not the amount
+            r"(?:\s*@?\s*\d{1,2}(?:[.,]\d{1,3})?\s*%)?"),
     ("total", r"grand\s+total|total\s+(?:due|payable|amount(?:\s+due)?|invoice\s+value)|amount\s+(?:due|payable)|balance\s+due|invoice\s+total|total"),
     ("bill_to", r"bill(?:ed)?\s+to|customer|sold\s+to|buyer"),
     ("payment_terms", r"payment\s+terms?|terms"),

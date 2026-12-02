@@ -110,3 +110,23 @@ def test_docx_invoice_is_readable(tmp_path):
     got = extract_invoice_fields(perform_ocr(str(path), "inv.docx", "DOCX"))
     assert (got["invoice_number"], got["vendor_name"], got["total_amount"], got["tax"]) == \
         ("AC-2026-0042", "ACME SUPPLIES LLC", "1100.00", "100.00")
+
+
+@pytest.mark.parametrize("label", ["Sales tax 8%", "VAT 20 %", "GST @ 6%", "Tax (8%)", "Sales Tax"])
+def test_inline_tax_rate_is_part_of_the_label_not_the_amount(label):
+    text = f"Widget  100.00\nSubtotal      100.00\n{label}      8.00\nTotal      108.00"
+    fields = extract_invoice_fields(text)
+    assert fields["tax"] == "8.00", (label, fields.get("tax"))
+    assert fields["total_amount"] == "108.00"
+
+
+def test_tax_inclusive_receipt_is_not_a_contradiction_but_a_tampered_one_is():
+    from app.agents.auditor import run_auditor_agent
+
+    inclusive = {"subtotal": "8.20", "tax": "0.46", "total_amount": "8.20"}  # "PRICE INCLUSIVE OF GST"
+    audits = run_auditor_agent(DocumentCategory.INVOICE, inclusive)
+    assert audits["total_amount"]["score"] == 1.0, audits["total_amount"]["notes"]
+
+    tampered = {"subtotal": "8.20", "tax": "0.46", "total_amount": "9.20"}  # matches neither reading
+    audits = run_auditor_agent(DocumentCategory.INVOICE, tampered)
+    assert audits["total_amount"]["score"] < 0.5, audits["total_amount"]["notes"]
