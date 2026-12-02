@@ -411,9 +411,14 @@ class LocalTfidfSearch:
                     continue
                 money = key in ("total_amount", "subtotal", "tax", "shipping", "discount")
                 conf = f"{(f.confidence_score or 0) * 100:.0f}%"
-                parts.append(f"{key.replace('_', ' ')} = {f.consensus_value}{cur_txt if money else ''} (confidence {conf})")
-                citations.append({"document_id": str(doc.id), "filename": doc.filename,
-                                  "quote": f"{key}: {f.consensus_value}"})
+                status = getattr(getattr(f, "validation_status", None), "value", getattr(f, "validation_status", None))
+                note = "flagged by the checks, needs review" if str(status) == "FLAGGED" else f"confidence {conf}"
+                parts.append(f"{key.replace('_', ' ')} = {f.consensus_value}{cur_txt if money else ''} ({note})")
+                # Quote the line printed on the page (from grounding) so the citation can be checked against
+                # the document text; fall back to the field itself when the value was not located.
+                evidence = (getattr(f, "evidence_text", None) or "").strip()
+                citations.append({"document_id": str(doc.id), "filename": doc.filename, "field_key": key,
+                                  "quote": evidence or f"{key}: {f.consensus_value}"})
             if parts:
                 lines.append(f"{doc.filename}: " + "; ".join(parts))
         if not lines:

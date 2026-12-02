@@ -374,6 +374,15 @@ def submit_review(
     # Update document status to PROCESSED
     doc.status = DocumentStatus.PROCESSED
 
+    # A clean approval is still a person's decision; record it so it is not counted as automatic.
+    if not diffs:
+        db.add(AuditLog(
+            document_id=doc.id,
+            user_id=current_user.id,
+            action="HUMAN_REVIEW_APPROVED",
+            details={"reviewer": current_user.full_name},
+        ))
+
     # Write Correction Audit Log in SAME atomic transaction
     if diffs:
         audit = AuditLog(

@@ -29,6 +29,17 @@ def _parse_decimal(val: Any) -> Decimal:
     return Decimal(s)
 
 
+def _exact_rate(tax: Decimal, subtotal: Decimal) -> Decimal | None:
+    """The tax rate (in quarter-percent steps up to 30 %) that reproduces `tax` to the cent, if any."""
+    if tax <= 0 or subtotal <= 0:
+        return None
+    for quarters in range(1, 121):
+        rate = Decimal(quarters) / 4
+        if (subtotal * rate / 100).quantize(Decimal("0.01")) == tax.quantize(Decimal("0.01")):
+            return rate.normalize()
+    return None
+
+
 def run_auditor_agent(category: DocumentCategory, extracted_fields: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """
     Auditor Agent: Performs deterministic mathematical auditing and logical checks
@@ -201,6 +212,32 @@ def run_auditor_agent(category: DocumentCategory, extracted_fields: dict[str, An
                     "score": 0.5,
                     "notes": f"Line items sum to {items_sum:.2f} but subtotal states {stated_sub:.2f}.",
                 }
+        except (InvalidOperation, ValueError, TypeError):
+            pass
+
+    # Attribute an arithmetic contradiction. Subtotal + tax != total says one of the three is wrong, not
+    # which. A value confirmed by an independent check is not the culprit: the subtotal when the line
+    # items add up to it, the tax when it is an exact rate of that subtotal (8 % of 1,034.00 = 82.72).
+    if category == DocumentCategory.INVOICE and audits.get("total_amount", {}).get("score", 1.0) < 0.9:
+        try:
+            items = extracted_fields.get("line_items")
+            subtotal = _parse_decimal(extracted_fields.get("subtotal"))
+            tax = _parse_decimal(extracted_fields.get("tax", 0))
+            confirmed: list[tuple[str, str]] = []
+            if isinstance(items, list) and items and subtotal > 0:
+                items_sum = sum((_parse_decimal(i.get("total")) for i in items
+                                 if isinstance(i, dict) and i.get("total") is not None), Decimal("0"))
+                if abs(items_sum - subtotal) <= Decimal("0.05"):
+                    confirmed.append(("subtotal", f"Confirmed: the line items add up to {subtotal:.2f}."))
+                    rate = _exact_rate(tax, subtotal)
+                    if rate is not None:
+                        confirmed.append(("tax", f"Confirmed: exactly {rate}% of the subtotal {subtotal:.2f}."))
+            if confirmed:
+                names = " and ".join(k for k, _ in confirmed)
+                for key, note in confirmed:
+                    if key in audits:
+                        audits[key] = {"score": 0.95, "notes": note}
+                audits["total_amount"]["notes"] = audits["total_amount"]["notes"].rstrip(".") + f". The {names} are confirmed independently, so the total is the figure that is wrong."
         except (InvalidOperation, ValueError, TypeError):
             pass
 

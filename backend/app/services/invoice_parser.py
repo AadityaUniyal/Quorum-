@@ -326,7 +326,15 @@ class InvoiceParser:
             if token and token.lower() not in STOP_NUMBER_WORDS and re.search(r"\d", token):
                 return token
         m = re.search(r"\b(INV[-/ ]?(?=[A-Z0-9\-/]*\d)[A-Z0-9][A-Z0-9\-/]{2,})\b", self.text, re.I)
-        return m.group(1).upper() if m else None
+        if m:
+            return m.group(1).upper()
+        # "No. MC-88213" on its own line under an INVOICE heading: a bare "No." label, but only for a
+        # code that has both letters and digits, so "Reg No. 001234" style registration numbers never match
+        if re.search(r"\binvoice\b", self.text, re.I):
+            m = re.search(r"(?im)(?:^|\s{2,})(?:no\.|n[oº]\s*:|#)\s*([A-Z]{1,6}[-/]?\d[A-Z0-9\-/]{2,})\b", self.text)
+            if m:
+                return m.group(1).upper()
+        return None
 
     def _infer_dayfirst(self) -> bool | None:
         """Day/month order from unambiguous dates in the document, else from its currency/locale."""

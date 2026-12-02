@@ -14,6 +14,7 @@ from app.models.document import Document, DocumentCategory, DocumentStatus
 from app.routes.auth import RoleChecker
 from app.schemas.document import DocumentCreateSchema, DocumentResponse, DocumentSimpleResponse
 from app.services.auth_access import filter_documents_for_user, require_document_read, require_document_write
+from app.services.outbox_relay import mark_outbox_published
 from app.services.queue import publish_document_event
 from app.services.storage import delete_stored_file, ensure_local_file, persist_file_blob, save_uploaded_file
 
@@ -136,7 +137,7 @@ async def batch_upload_documents(
             db.add(audit)
 
             # Outbox event
-            record_outbox_event(
+            outbox_event = record_outbox_event(
                 db=db,
                 event_type="document.uploaded",
                 document_id=db_doc.id,
@@ -145,8 +146,9 @@ async def batch_upload_documents(
             )
             db.commit()
 
-            # Publish event
+            # Publish event; the outbox relay only re-sends it if this hand-off never happened
             publish_document_event("document.uploaded", db_doc.id)
+            mark_outbox_published(db, outbox_event)
 
             successful += 1
             docs_out.append({
@@ -285,7 +287,7 @@ async def upload_document(
 
         # Record Transactional Outbox Event atomically
         from app.services.outbox_relay import record_outbox_event
-        record_outbox_event(
+        outbox_event = record_outbox_event(
             db=db,
             event_type="document.uploaded",
             document_id=db_doc.id,
@@ -294,8 +296,9 @@ async def upload_document(
         )
         db.commit()
 
-        # Enqueue document processing event
+        # Enqueue document processing event; the outbox relay only re-sends it if this hand-off never happened
         publish_document_event("document.uploaded", db_doc.id)
+        mark_outbox_published(db, outbox_event)
 
         # Reload to ensure relationships are loaded
         return db.query(Document).filter(Document.id == db_doc.id).first()
@@ -727,16 +730,40 @@ def get_document_spatial_layout(
     db: Session = Depends(get_db),
     current_user: User = Depends(any_user)
 ):
-    """
-    Returns spatial token bounding box coordinates and page dimensions for interactive canvas visual grounding.
-    """
+    """Words and their boxes (page units, origin top-left) for every page of the document."""
     doc = db.query(Document).filter(Document.id == str(document_id)).first()
     require_document_read(current_user, doc)
 
-    from app.services.spatial_grounding import SpatialGroundingEngine
-    ensure_local_file(db, doc)
-    layout = SpatialGroundingEngine.extract_spatial_layout(doc.file_path)
-    return layout
+    from app.services.grounding import extract_layout, layout_as_dict
+
+    if not ensure_local_file(db, doc):
+        return {"total_pages": 0, "pages": []}
+    return layout_as_dict(extract_layout(doc.file_path, doc.file_type))
+
+
+@router.get("/{document_id}/pages/{page_number}")
+def get_document_page_image(
+    document_id: UUID,
+    page_number: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(any_user),
+):
+    """One page of the original document as a JPEG, for drawing field boxes over it."""
+    doc = db.query(Document).filter(Document.id == str(document_id)).first()
+    require_document_read(current_user, doc)
+    if not ensure_local_file(db, doc):
+        raise HTTPException(status_code=404, detail="The original file is not available")
+
+    from app.services.grounding import render_page
+
+    try:
+        image = render_page(doc.file_path, doc.file_type, page_number)
+    except Exception as e:
+        logger.warning(f"Page render failed for {doc.id} p{page_number}: {e}")
+        image = None
+    if image is None:
+        raise HTTPException(status_code=404, detail="Page not found")
+    return Response(content=image, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
 
 
 @router.get("/{document_id}/export/{format}")

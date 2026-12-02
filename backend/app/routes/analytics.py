@@ -8,11 +8,14 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models.audit import AuditLog
 from app.models.auth import User, UserRole
-from app.models.document import Document, DocumentStatus
+from app.models.document import Document, DocumentStatus, ExtractedField
 from app.routes.auth import RoleChecker
 from app.services.auth_access import filter_documents_for_user
 
 router = APIRouter(prefix="/api/analytics", tags=["analytics"])
+
+# Audit actions that mean a person looked at (or changed) a document's result.
+HUMAN_TOUCH_ACTIONS = ("HUMAN_REVIEW_CORRECTION", "HUMAN_REVIEW_APPROVED", "FIELD_EDITED", "DOCUMENT_REJECTED")
 
 # Permissions
 any_user = RoleChecker([UserRole.ADMIN, UserRole.OPERATOR, UserRole.REVIEWER, UserRole.VIEWER])
@@ -35,8 +38,21 @@ def get_platform_kpis(
     ).filter(Document.consensus_score.isnot(None)).scalar()
     avg_accuracy = round(float(avg_score_query) * 100, 2) if avg_score_query is not None else 0.0
 
-    # Human intervention rate
+    # Human intervention rate (documents waiting for a person right now)
     review_rate = round((review_docs / total_docs) * 100, 2) if total_docs > 0 else 0.0
+
+    # Documents the checks accepted on their own: processed, never touched by a person, no edited field.
+    touched = db.query(AuditLog.document_id).filter(
+        AuditLog.document_id.isnot(None), AuditLog.action.in_(HUMAN_TOUCH_ACTIONS)
+    )
+    modified = db.query(ExtractedField.document_id).filter(ExtractedField.is_modified.is_(True))
+    auto_verified = base_docs.filter(
+        Document.status == DocumentStatus.PROCESSED,
+        ~Document.id.in_(touched),
+        ~Document.id.in_(modified),
+    ).count()
+    settled = processed_docs + review_docs + failed_docs
+    auto_rate = round((auto_verified / settled) * 100, 2) if settled > 0 else 0.0
 
     # Measure average processing speed using SQL engine aggregates (0 memory allocation overhead)
     if db.bind and db.bind.dialect.name == "sqlite":
@@ -59,6 +75,8 @@ def get_platform_kpis(
         "failed_documents": failed_docs,
         "average_accuracy": avg_accuracy,
         "human_review_rate": review_rate,
+        "auto_verified_documents": auto_verified,
+        "auto_verified_rate": auto_rate,
         "average_processing_time_seconds": avg_speed
     }
 
@@ -112,7 +130,15 @@ def get_audit_trail_feed(
     db: Session = Depends(get_db),
     current_user: User = Depends(any_user)
 ):
-    logs = db.query(AuditLog).order_by(AuditLog.timestamp.desc()).limit(limit).all()
+    limit = max(1, min(limit, 200))
+    # Only entries about documents this user can see, or actions this user (or, for an org admin, a member
+    # of their org) took. The feed carries filenames and review details, so it must never cross tenants.
+    visible_docs = filter_documents_for_user(db.query(Document.id), current_user)
+    scope = AuditLog.document_id.in_(visible_docs) | (AuditLog.user_id == current_user.id)
+    if current_user.role == UserRole.ADMIN and current_user.organization_id is not None:
+        org_users = db.query(User.id).filter(User.organization_id == current_user.organization_id)
+        scope = scope | AuditLog.user_id.in_(org_users)
+    logs = db.query(AuditLog).filter(scope).order_by(AuditLog.timestamp.desc()).limit(limit).all()
 
     formatted = []
     for log in logs:
@@ -293,6 +319,7 @@ def get_spend_by_vendor(
     results = db.query(
         Document.vendor_name,
         func.count(Document.id).label("invoice_count"),
+        func.count(Document.total_amount).label("with_total"),
         func.sum(Document.total_amount).label("total_spend"),
         func.avg(Document.total_amount).label("avg_amount"),
         func.avg(Document.consensus_score).label("avg_consensus")
@@ -305,6 +332,8 @@ def get_spend_by_vendor(
         {
             "vendor_name": r.vendor_name or "Unknown Vendor",
             "invoice_count": r.invoice_count,
+            # invoices whose total is not confirmed yet (e.g. flagged for review) are counted but not summed
+            "without_total": r.invoice_count - r.with_total,
             "total_spend": round(float(r.total_spend or 0.0), 2),
             "avg_invoice_value": round(float(r.avg_amount or 0.0), 2),
             "confidence": round(float(r.avg_consensus or 1.0) * 100, 1)

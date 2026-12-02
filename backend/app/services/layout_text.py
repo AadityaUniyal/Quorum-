@@ -122,16 +122,19 @@ def pdf_to_layout_text(pdf_path: str) -> str:
     """Layout-preserving text for every page of a PDF (empty string if there is no text layer)."""
     import pypdfium2 as pdfium
 
-    pdf = pdfium.PdfDocument(pdf_path)
+    from app.services.pdfium_lock import PDFIUM_LOCK
+
     pages: list[str] = []
-    try:
-        for page in pdf:
-            words, width = pdf_page_words(page)
-            text = words_to_layout_text(words, width)
-            if text.strip():
-                pages.append(text)
-    finally:
-        pdf.close()
+    with PDFIUM_LOCK:
+        pdf = pdfium.PdfDocument(pdf_path)
+        try:
+            for page in pdf:
+                words, width = pdf_page_words(page)
+                text = words_to_layout_text(words, width)
+                if text.strip():
+                    pages.append(text)
+        finally:
+            pdf.close()
     return "\n\n".join(pages)
 
 
@@ -139,16 +142,22 @@ def pdf_to_ocr_layout_text(pdf_path: str, scale: float = 2.5) -> str:
     """OCR rasterised pages (for scanned PDFs). Raises if Tesseract is unavailable."""
     import pypdfium2 as pdfium
 
-    pdf = pdfium.PdfDocument(pdf_path)
+    from app.services.pdfium_lock import PDFIUM_LOCK
+
+    # Render under the PDFium lock, then OCR outside it so Tesseract does not hold up other documents.
+    images = []
+    with PDFIUM_LOCK:
+        pdf = pdfium.PdfDocument(pdf_path)
+        try:
+            for page in pdf:
+                images.append(page.render(scale=scale).to_pil())
+        finally:
+            pdf.close()
     pages: list[str] = []
-    try:
-        for page in pdf:
-            image = page.render(scale=scale).to_pil()
-            text = image_to_layout_text(image)
-            if text.strip():
-                pages.append(text)
-    finally:
-        pdf.close()
+    for image in images:
+        text = image_to_layout_text(image)
+        if text.strip():
+            pages.append(text)
     return "\n\n".join(pages)
 
 

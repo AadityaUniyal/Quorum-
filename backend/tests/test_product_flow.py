@@ -228,3 +228,103 @@ def test_operator_reviews_own_documents_but_not_others(client, headers, tmp_path
     client.post("/api/auth/register", json={"email": email, "password": PASSWORD, "full_name": "Other"})
     other = {"Authorization": "Bearer " + client.post("/api/auth/login", json={"email": email, "password": PASSWORD}).json()["access_token"]}
     assert client.post(f"/api/review/{doc_id}/lock", headers=other).status_code == 404
+
+
+def test_auto_verified_kpi_excludes_documents_a_person_approved(client, headers, tmp_path):
+    """'Proven without a person' must not count a document a reviewer approved, even with no edits."""
+    from app.database import SessionLocal
+    from app.models.document import Document, DocumentStatus
+
+    ids = []
+    for i in range(2):
+        make_modern(tmp_path / f"inv{i}.pdf")
+        with open(tmp_path / f"inv{i}.pdf", "rb") as f:
+            ids.append(client.post("/api/documents/upload", headers=headers,
+                                   files={"file": (f"inv{i}.pdf", f, "application/pdf")}).json()["id"])
+    for doc_id in ids:
+        assert _wait_done(client, headers, doc_id)["status"] == "PROCESSED"
+
+    k = client.get("/api/analytics/kpis", headers=headers).json()
+    assert k["auto_verified_documents"] == 2 and k["auto_verified_rate"] == 100.0
+
+    # Send the second one to review, then approve it unchanged.
+    with SessionLocal() as db:
+        db.query(Document).filter(Document.id == uuid.UUID(ids[1])).update({"status": DocumentStatus.AWAITING_REVIEW})
+        db.commit()
+    r = client.post(f"/api/review/{ids[1]}/submit", headers=headers, json={"updates": []})
+    assert r.status_code == 200, r.text
+
+    k = client.get("/api/analytics/kpis", headers=headers).json()
+    assert k["processed_documents"] == 2
+    assert k["auto_verified_documents"] == 1 and k["auto_verified_rate"] == 50.0
+    actions = [a["action"] for a in client.get("/api/analytics/audit-logs?limit=50", headers=headers).json()]
+    assert "HUMAN_REVIEW_APPROVED" in actions
+
+
+def test_rag_stream_sends_each_token_once_and_finishes(client, headers, tmp_path):
+    import json as _json
+
+    make_modern(tmp_path / "inv.pdf")
+    with open(tmp_path / "inv.pdf", "rb") as f:
+        doc_id = client.post("/api/documents/upload", headers=headers,
+                             files={"file": ("inv.pdf", f, "application/pdf")}).json()["id"]
+    _wait_done(client, headers, doc_id)
+
+    r = client.post("/api/rag/stream", headers=headers,
+                    json={"document_ids": [doc_id], "question": "What is the total amount?"})
+    assert r.status_code == 200, r.text
+    events = [_json.loads(line[6:]) for line in r.text.splitlines() if line.startswith("data: ")]
+    kinds = [e["type"] for e in events]
+    assert "error" not in kinds, events
+    assert kinds[0] == "start" and kinds[-1] == "done"
+    tokens = [e["content"] for e in events if e["type"] == "token"]
+    assert tokens, "no answer was streamed"
+    assert not any(a == b for a, b in zip(tokens, tokens[1:]) if a.strip()), "a token was sent twice in a row"
+    cites = next(e["citations"] for e in events if e["type"] == "citations")
+    assert cites and any(c["verified"] for c in cites), cites  # quotes the printed line, found in the document
+
+
+def test_upload_is_queued_once_not_again_by_the_outbox_relay(client, headers, tmp_path, monkeypatch):
+    """The upload request hands the document off itself; the relay must not process it a second time."""
+    from app.database import SessionLocal
+    from app.models.outbox import OutboxEvent
+    from app.services import outbox_relay
+
+    make_modern(tmp_path / "inv.pdf")
+    with open(tmp_path / "inv.pdf", "rb") as f:
+        doc_id = client.post("/api/documents/upload", headers=headers,
+                             files={"file": ("inv.pdf", f, "application/pdf")}).json()["id"]
+    _wait_done(client, headers, doc_id)
+
+    sent = []
+    monkeypatch.setattr(outbox_relay, "publish_document_event", lambda event_type, document_id: sent.append(document_id))
+    with SessionLocal() as db:
+        ev = db.query(OutboxEvent).filter(OutboxEvent.document_id == uuid.UUID(doc_id)).one()
+        assert ev.status == "PUBLISHED"
+        outbox_relay.relay_outbox_events(db, min_age_seconds=0)
+    assert doc_id not in sent
+
+    # A pending event younger than the grace period is left for the request that created it.
+    with SessionLocal() as db:
+        ev = outbox_relay.record_outbox_event(db, "document.uploaded", uuid.uuid4(), payload={})
+        db.commit()
+        assert outbox_relay.relay_outbox_events(db) == 0
+        assert outbox_relay.relay_outbox_events(db, min_age_seconds=0) >= 1
+        db.refresh(ev)
+        assert ev.status == "PUBLISHED"
+
+
+def test_search_indexing_failure_does_not_fail_a_verified_document(client, headers, tmp_path, monkeypatch):
+    import app.worker as worker
+
+    def boom(*a, **k):
+        raise RuntimeError("vector store down")
+
+    monkeypatch.setattr(worker, "add_document_to_vector_store", boom)
+    make_modern(tmp_path / "inv.pdf")
+    with open(tmp_path / "inv.pdf", "rb") as f:
+        doc_id = client.post("/api/documents/upload", headers=headers,
+                             files={"file": ("inv.pdf", f, "application/pdf")}).json()["id"]
+    assert _wait_done(client, headers, doc_id)["status"] == "PROCESSED"
+    logs = client.get("/api/analytics/audit-logs?limit=50", headers=headers).json()
+    assert any(e["action"] == "SYSTEM_PROCESSING_COMPLETE" and str(e["document_id"]) == doc_id for e in logs)

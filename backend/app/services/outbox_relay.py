@@ -10,7 +10,7 @@ import asyncio
 import logging
 import uuid
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.orm import Session
 
@@ -47,14 +47,29 @@ def record_outbox_event(
     return event
 
 
-def relay_outbox_events(db: Session, limit: int = 50) -> int:
+def mark_outbox_published(db: Session, event: OutboxEvent) -> None:
+    """Record that the request itself handed this event to the queue, so the relay does not send it again."""
+    event.status = "PUBLISHED"
+    event.published_at = datetime.now(UTC)
+    db.commit()
+
+
+# The request that records an event also publishes it straight away. The relay is the safety net for events
+# whose request died in between, so it leaves young events alone instead of racing the request.
+RELAY_GRACE_SECONDS = 30
+
+
+def relay_outbox_events(db: Session, limit: int = 50, min_age_seconds: float = RELAY_GRACE_SECONDS) -> int:
     """
     Scans for PENDING outbox events and publishes them to the message broker.
     Updates event status to PUBLISHED upon success, or increments retry_count on failure.
     """
     pending_events = (
         db.query(OutboxEvent)
-        .filter(OutboxEvent.status == "PENDING")
+        .filter(
+            OutboxEvent.status == "PENDING",
+            OutboxEvent.created_at <= (datetime.now(UTC) - timedelta(seconds=min_age_seconds)).replace(tzinfo=None),
+        )
         .order_by(OutboxEvent.created_at.asc())
         .limit(limit)
         .all()

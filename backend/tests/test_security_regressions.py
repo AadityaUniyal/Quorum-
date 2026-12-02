@@ -210,3 +210,23 @@ def test_duplicate_detection_is_per_tenant(client, admin):
     rb = client.post("/api/documents/upload", headers=hb, files={"file": ("a.txt", b"Invoice INV-9 total $5.00 " + payload, "text/plain")})
     assert ra.status_code == 201 and rb.status_code == 201
     assert rb.json()["id"] != ra.json()["id"]
+
+
+def test_audit_feed_does_not_leak_other_users_activity(client, admin, tmp_path):
+    from app.services.benchmark_pdfs import make_modern
+
+    _, ha = _signup_login(client)
+    _, hb = _signup_login(client)
+    make_modern(tmp_path / "inv.pdf")
+    with open(tmp_path / "inv.pdf", "rb") as f:
+        r = client.post("/api/documents/upload", headers=ha,
+                        files={"file": ("A-private-ledger.pdf", f, "application/pdf")})
+    assert r.status_code == 201, r.text
+    doc_id = r.json()["id"]
+
+    feed_a = client.get("/api/analytics/audit-logs?limit=200", headers=ha).json()
+    assert any(str(e.get("document_id")) == doc_id for e in feed_a), "owner should see their own entry"
+
+    feed_b = client.get("/api/analytics/audit-logs?limit=200", headers=hb).json()
+    assert all(str(e.get("document_id")) != doc_id for e in feed_b)
+    assert all("A-private-ledger" not in str(e.get("filename")) for e in feed_b)

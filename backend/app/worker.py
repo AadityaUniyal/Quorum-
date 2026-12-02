@@ -111,6 +111,15 @@ def process_document(document_id: str):
         # Remove any existing fields first (in case of re-processing)
         db.query(ExtractedField).filter(ExtractedField.document_id == doc.id).delete()
 
+        # Point each value back to where it is printed (no box when it cannot be found)
+        try:
+            from app.services.grounding import ground_fields
+
+            n = ground_fields(consensus["fields"], doc.file_path, doc.file_type)
+            logger.info(f"Grounded {n}/{len(consensus['fields'])} fields for {doc.filename}")
+        except Exception as e:
+            logger.warning(f"Grounding skipped for {doc.id}: {e}")
+
         for field in consensus["fields"]:
             db_field = ExtractedField(
                 document_id=doc.id,
@@ -160,18 +169,9 @@ def process_document(document_id: str):
             doc.status = DocumentStatus.AWAITING_REVIEW
             logger.info(f"Document {doc.id} flagged for human review (Score: {doc.consensus_score:.2%})")
 
-        db.commit()
-
-        # 6. Index in Vector Store
-        metadata = {
-            "filename": doc.filename,
-            "category": doc.category.value,
-            "status": doc.status.value,
-        }
-        add_document_to_vector_store(doc.id, ocr_result, metadata)
-
-        # 7. Write Audit Log (including Formal SMT Verification and Merkle Provenance Seal)
-        audit = AuditLog(
+        # 6. Audit log (including formal SMT verification and Merkle provenance seal), committed together with
+        #    the verdict so the trail never shows a decided document without the record of how it was decided.
+        db.add(AuditLog(
             document_id=doc.id,
             action="SYSTEM_PROCESSING_COMPLETE",
             details={
@@ -184,9 +184,19 @@ def process_document(document_id: str):
                 "smt_verification": consensus.get("smt_verification"),
                 "merkle_seal": consensus.get("merkle_seal"),
             }
-        )
-        db.add(audit)
+        ))
         db.commit()
+
+        # 7. Index for semantic search. Best effort: the verdict above stands even if indexing fails, and keyword
+        #    search still works from the stored text.
+        try:
+            add_document_to_vector_store(doc.id, ocr_result, {
+                "filename": doc.filename,
+                "category": doc.category.value,
+                "status": doc.status.value,
+            })
+        except Exception as index_err:
+            logger.warning(f"Semantic indexing failed for document {doc.id}: {index_err}")
         logger.info(f"Successfully finished processing document {doc.id}")
 
     except Exception as e:

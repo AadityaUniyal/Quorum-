@@ -25,6 +25,7 @@ class UserResponse(BaseModel):
     full_name: str
     role: UserRole
     created_at: datetime | None = None
+    totp_enabled: bool = False
 
     model_config = ConfigDict(from_attributes=True)
 

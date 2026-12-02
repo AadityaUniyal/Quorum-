@@ -130,3 +130,26 @@ def test_tax_inclusive_receipt_is_not_a_contradiction_but_a_tampered_one_is():
     tampered = {"subtotal": "8.20", "tax": "0.46", "total_amount": "9.20"}  # matches neither reading
     audits = run_auditor_agent(DocumentCategory.INVOICE, tampered)
     assert audits["total_amount"]["score"] < 0.5, audits["total_amount"]["notes"]
+
+
+def test_bare_no_label_under_an_invoice_heading_but_not_a_registration_number():
+    text = "Meridian Cloud Services Ltd.                    INVOICE\n5 Brewery Lane                    No. MC-88213\nTotal  1,782.00"
+    assert extract_invoice_fields(text)["invoice_number"] == "MC-88213"
+    receipt = "KEDAI SENTOSA\nGST Reg No. 001234567890\nTotal 8.20"  # no invoice heading, digits only
+    assert extract_invoice_fields(receipt)["invoice_number"] in (None, "N/A")
+
+
+def test_contradiction_is_blamed_on_the_total_when_subtotal_and_tax_are_confirmed():
+    from app.agents.auditor import run_auditor_agent
+
+    items = [{"description": "a", "quantity": 24.0, "unit_price": 18.5, "total": 444.0},
+             {"description": "b", "quantity": 10.0, "unit_price": 42.0, "total": 420.0},
+             {"description": "c", "quantity": 200.0, "unit_price": 0.85, "total": 170.0}]
+    tampered = {"subtotal": "1034.00", "tax": "82.72", "total_amount": "1161.72", "line_items": items}
+    a = run_auditor_agent(DocumentCategory.INVOICE, tampered)
+    assert a["total_amount"]["score"] < 0.9 and "total is the figure that is wrong" in a["total_amount"]["notes"]
+    assert a["subtotal"]["score"] >= 0.9 and a["tax"]["score"] >= 0.9
+
+    # without line items nothing is confirmed, so all three stay suspect
+    b = run_auditor_agent(DocumentCategory.INVOICE, {k: v for k, v in tampered.items() if k != "line_items"})
+    assert b["subtotal"]["score"] < 0.9 and b["tax"]["score"] < 0.9

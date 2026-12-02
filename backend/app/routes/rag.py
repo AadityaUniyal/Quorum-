@@ -23,7 +23,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.config import settings
 from app.database import get_db
@@ -391,7 +391,8 @@ def stream_rag(
 
     docs = []
     for did in req.document_ids:
-        doc = db.query(Document).filter(Document.id == did).first()
+        # Load fields now: the response streams after this request's DB session has closed.
+        doc = db.query(Document).options(selectinload(Document.fields)).filter(Document.id == did).first()
         authorized_doc = require_document_read(current_user, doc)
         docs.append(authorized_doc)
 
@@ -413,44 +414,37 @@ def stream_rag(
     async def _stream_tokens() -> AsyncGenerator[str, None]:
         yield f"data: {json.dumps({'type': 'start', 'session_id': session_id})}\n\n"
 
-        full_response = ""
         raw_cits = []
         try:
             from app.services.llm import local_extractive_rag
-            if settings.LLM_PREFERRED_PROVIDER != "gemini" or not settings.GEMINI_API_KEY:
-                answer_text, raw_cits = local_extractive_rag(req.question, docs)
-                words = answer_text.split(" ")
-                for i, word in enumerate(words):
-                    chunk = word if i == 0 else " " + word
-                    full_response += chunk
-                    yield f"data: {json.dumps({'type': 'token', 'content': chunk})}\n\n"
-                    await asyncio.sleep(0.01)
-            else:
+            answer_text = None
+            if settings.LLM_PREFERRED_PROVIDER == "gemini" and settings.GEMINI_API_KEY:
                 try:
                     from google.genai import types
 
                     from app.services.llm import _create_gemini_client
                     client = _create_gemini_client()
-                    response_stream = client.models.generate_content_stream(
-                        model=settings.LLM_MODEL,
-                        contents=prompt,
-                        config=types.GenerateContentConfig(temperature=0.1, max_output_tokens=1024),
+                    # The model answers in JSON (answer + citations), so collect it and stream the parsed answer,
+                    # never the raw JSON.
+                    raw = "".join(
+                        chunk.text or ""
+                        for chunk in client.models.generate_content_stream(
+                            model=settings.LLM_MODEL,
+                            contents=prompt,
+                            config=types.GenerateContentConfig(temperature=0.1, max_output_tokens=1024),
+                        )
                     )
-                    for chunk in response_stream:
-                        if chunk.text:
-                            full_response += chunk.text
-                            yield f"data: {json.dumps({'type': 'token', 'content': chunk.text})}\n\n"
-                            await asyncio.sleep(0.005)
-                    parsed_ans, raw_cits = _parse_llm_json(full_response)
+                    answer_text, raw_cits = _parse_llm_json(raw)
                 except Exception as e:
                     logger.error(f"Gemini streaming error: {e}. Falling back to local RAG.")
-                    answer_text, raw_cits = local_extractive_rag(req.question, docs)
-                    words = answer_text.split(" ")
-                    for i, word in enumerate(words):
-                        chunk = word if i == 0 else " " + word
-                        full_response += chunk
-                        yield f"data: {json.dumps({'type': 'token', 'content': chunk})}\n\n"
-                        yield f"data: {json.dumps({'type': 'token', 'content': chunk})}\n\n"
+                    answer_text = None
+            if not answer_text:
+                answer_text, raw_cits = local_extractive_rag(req.question, docs)
+
+            for i, word in enumerate(answer_text.split(" ")):
+                chunk = word if i == 0 else " " + word
+                yield f"data: {json.dumps({'type': 'token', 'content': chunk})}\n\n"
+                await asyncio.sleep(0.01)
 
             # Parse citations and verify
             doc_map = {str(d.id): d.filename for d in docs}
