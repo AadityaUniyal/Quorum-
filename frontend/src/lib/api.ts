@@ -365,7 +365,9 @@ function handleSessionExpired(): void {
   clearLegacyTokens();
   const publicPaths = ["/", "/pricing"];
   if (typeof window !== "undefined" && !publicPaths.includes(window.location.pathname)) {
-    window.location.href = "/?session=expired";
+    // back to sign-in, then straight back to this page
+    const here = window.location.pathname + window.location.search;
+    window.location.href = `/?signin=1&session=expired&next=${encodeURIComponent(here)}`;
   }
 }
 

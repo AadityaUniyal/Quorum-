@@ -76,10 +76,12 @@ export function AuthDialog() {
 
   // /?signin=1&next=/review: sent here from a workspace page while signed out
   const [next, setNext] = useState('/dashboard');
+  const [expired, setExpired] = useState(false);
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
     const n = q.get('next') || '';
     if (n.startsWith('/') && !n.startsWith('//')) setNext(n); // same-site paths only
+    setExpired(q.get('session') === 'expired');
     if (q.get('signin') === '1') useAuthDialog.getState().show('signin');
   }, []);
 
@@ -127,7 +129,11 @@ export function AuthDialog() {
             {signup ? 'Create your workspace' : 'Welcome back'}
           </Dialog.Title>
           <Dialog.Description className="mt-1.5 text-[15px] text-zinc-400">
-            {signup ? 'Upload an invoice and see every field traced and checked.' : 'Sign in to continue to Quorum.'}
+            {signup
+              ? 'Upload an invoice and see every field traced and checked.'
+              : expired
+                ? 'Your session ended. Sign in again to pick up where you left off.'
+                : 'Sign in to continue to Quorum.'}
           </Dialog.Description>
 
           <div role="tablist" aria-label="Account" className="mt-6 grid grid-cols-2 rounded-xl bg-white/[0.05] p-1 text-sm">
