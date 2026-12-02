@@ -3,145 +3,100 @@
 import React, { useEffect, useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Toaster } from 'react-hot-toast';
+import { usePathname, useRouter } from 'next/navigation';
+import { Loader2 } from 'lucide-react';
 import { useAuthStore } from '@/stores/auth';
-import { useUIStore } from '@/stores/ui';
-import { usePathname } from 'next/navigation';
 import { Sidebar } from './Sidebar';
 import { Header } from './Header';
 import { MobileNav } from './MobileNav';
 import { CommandPalette } from './CommandPalette';
 import { KeyboardShortcutsModal } from './KeyboardShortcutsModal';
-import { IOSControlCenter } from '@/components/ui/IOSControlCenter';
+import { UploadDialog } from './UploadDialog';
 
 const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      refetchOnWindowFocus: false,
-      retry: 1,
-      staleTime: 5000,
-    },
-  },
+  defaultOptions: { queries: { refetchOnWindowFocus: false, retry: 1, staleTime: 5000 } },
 });
 
+const toaster = (
+  <Toaster
+    position="bottom-right"
+    toastOptions={{
+      duration: 4000,
+      style: {
+        background: '#0c0c0e',
+        color: '#f5f5f7',
+        border: '1px solid rgba(255,255,255,0.08)',
+        fontSize: '13px',
+        borderRadius: '10px',
+        boxShadow: '0 16px 40px rgba(0,0,0,0.8)',
+      },
+      success: { iconTheme: { primary: '#30d158', secondary: '#000' } },
+      error: { iconTheme: { primary: '#ff453a', secondary: '#000' } },
+    }}
+  />
+);
+
+const PUBLIC = new Set(['/', '/pricing']);
+
 export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { loadUser } = useAuthStore();
-  const { accentColor, fontFamily } = useUIStore();
+  const { loadUser, isAuthenticated, sessionChecked } = useAuthStore();
   const pathname = usePathname();
+  const router = useRouter();
   const [mounted, setMounted] = useState(false);
+  const isPublic = PUBLIC.has(pathname);
 
   useEffect(() => {
     setMounted(true);
     loadUser();
+    // Older builds stored cosmetic overrides here; the workspace now has one look.
+    document.documentElement.removeAttribute('data-accent');
+    document.documentElement.removeAttribute('data-font');
+  }, [loadUser]);
 
-    // Apply saved accent & font
-    const savedAccent = localStorage.getItem('quorum_accent') || accentColor || 'blue';
-    const savedFont = localStorage.getItem('quorum_font') || fontFamily || 'sf-pro';
-    document.documentElement.setAttribute('data-accent', savedAccent);
-    document.documentElement.setAttribute('data-font', savedFont);
-  }, [loadUser, accentColor, fontFamily]);
+  // Signed-out visitors to a workspace page go to sign-in and come back afterwards.
+  useEffect(() => {
+    if (!isPublic && sessionChecked && !isAuthenticated) {
+      router.replace(`/?signin=1&next=${encodeURIComponent(pathname)}`);
+    }
+  }, [isPublic, sessionChecked, isAuthenticated, pathname, router]);
 
-  const isPublicPage = pathname === '/' || pathname === '/pricing';
-
-  // Public pages render on the server: their content doesn't depend on the signed-in user or
-  // localStorage, so gating them on `mounted` only produced a blank first paint (bad LCP and SEO).
-  if (isPublicPage) {
+  // Public pages render on the server; nothing on them depends on the session.
+  if (isPublic) {
     return (
       <QueryClientProvider client={queryClient}>
-        <div className="min-h-screen bg-black text-foreground font-sans">
-          <main id="main-content" aria-label="Main content">
-            {children}
-          </main>
+        <div className="min-h-screen bg-black font-sans text-foreground">
+          <main id="main-content">{children}</main>
         </div>
         {mounted && <CommandPalette />}
-        {mounted && <KeyboardShortcutsModal />}
-        {/* Toast Notifications */}
-        <Toaster
-          position="top-right"
-          toastOptions={{
-            duration: 4000,
-            style: {
-              background: '#0A0A0C',
-              color: '#f5f5f7',
-              border: '1px solid rgba(255, 255, 255, 0.12)',
-              backdropFilter: 'blur(32px)',
-              fontSize: '12px',
-              borderRadius: '20px',
-              boxShadow: '0 16px 40px rgba(0,0,0,0.8)',
-            },
-            success: {
-              iconTheme: {
-                primary: '#30d158',
-                secondary: '#fff',
-              },
-            },
-            error: {
-              iconTheme: {
-                primary: '#ff453a',
-                secondary: '#fff',
-              },
-            },
-          }}
-        />
+        {toaster}
       </QueryClientProvider>
     );
   }
 
-  // The workspace depends on the session and saved preferences, which only exist on the client.
-  if (!mounted) {
-    return null;
+  if (!mounted || !sessionChecked || !isAuthenticated) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-black" aria-busy="true">
+        <Loader2 className="h-5 w-5 animate-spin text-zinc-600" aria-label="Loading workspace" />
+      </div>
+    );
   }
 
   return (
     <QueryClientProvider client={queryClient}>
-      <div className="flex h-screen bg-black overflow-hidden">
+      <div className="flex h-screen overflow-hidden bg-black text-zinc-100">
         <Sidebar />
-        <div className="flex-1 flex flex-col overflow-hidden">
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
           <Header />
-          <main 
-            id="main-content" 
-            className="flex-1 overflow-auto bg-black"
-            role="main"
-            aria-label="Main content"
-          >
+          <main id="main-content" className="flex-1 overflow-auto pb-16 md:pb-0">
             {children}
           </main>
           <MobileNav />
         </div>
       </div>
-      
-      {/* Global Command Palette, Control Center & Keyboard Shortcuts */}
       <CommandPalette />
       <KeyboardShortcutsModal />
-      <IOSControlCenter />
-
-      {/* iOS Style Toast Notifications */}
-      <Toaster
-        position="top-right"
-        toastOptions={{
-          duration: 4000,
-          style: {
-            background: '#0d0d11',
-            color: '#fff',
-            border: '1px solid rgba(255, 255, 255, 0.14)',
-            backdropFilter: 'blur(32px)',
-            fontSize: '12px',
-            borderRadius: '20px',
-            boxShadow: '0 20px 48px rgba(0,0,0,0.85)',
-          },
-          success: {
-            iconTheme: {
-              primary: '#30d158',
-              secondary: '#fff',
-            },
-          },
-          error: {
-            iconTheme: {
-              primary: '#ff453a',
-              secondary: '#fff',
-            },
-          },
-        }}
-      />
+      <UploadDialog />
+      {toaster}
     </QueryClientProvider>
   );
 };

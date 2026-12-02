@@ -11,8 +11,6 @@ export function getApiBaseUrl(): string {
   return (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/$/, "");
 }
 
-const API_BASE_URL = getApiBaseUrl();
-
 export interface UserResponse {
   id: string;
   email: string;
@@ -89,6 +87,10 @@ export interface KPIMetrics {
   failed_documents: number;
   average_accuracy: number;
   human_review_rate: number;
+  /** processed with no person involved (no review, no edited field) */
+  auto_verified_documents: number;
+  /** auto_verified_documents as a percentage of documents that finished processing */
+  auto_verified_rate: number;
   average_processing_time_seconds: number;
 }
 
@@ -437,13 +439,6 @@ function getMockResponse<T>(path: string, options: RequestInit = {}): T {
 
   // 1. Auth Endpoints
   if (path === "/api/auth/login" || path === "/api/auth/refresh") {
-    let email = "user@quorum.ai";
-    try {
-      if (typeof options.body === "string") {
-        const b = JSON.parse(options.body);
-        if (b.email) email = b.email;
-      }
-    } catch {}
     const demoPayload = {
       access_token: "jwt_token_" + Date.now(),
       refresh_token: "jwt_refresh_" + Date.now(),
@@ -757,6 +752,8 @@ function getMockResponse<T>(path: string, options: RequestInit = {}): T {
       failed_documents: failed,
       average_accuracy: Math.round(avgAcc * 1000) / 1000,
       human_review_rate: total > 0 ? Math.round((pending / total) * 100) / 100 : 0.0,
+      auto_verified_documents: processed,
+      auto_verified_rate: total > 0 ? Math.round((processed / total) * 10000) / 100 : 0.0,
       average_processing_time_seconds: total > 0 ? 0.38 : 0.0,
     };
     return kpis as unknown as T;
@@ -963,35 +960,8 @@ function getMockResponse<T>(path: string, options: RequestInit = {}): T {
   }
 
   if (path.includes("/api/benchmarks") || path.includes("/api/v1/benchmarks")) {
-    return {
-      timestamp: new Date().toISOString(),
-      sample_size: 20,
-      metrics: {
-        precision: 0.998,
-        recall: 0.994,
-        f1_score: 0.996,
-        math_rule_accuracy: 1.0,
-        hallucination_rate: 0.001,
-      },
-      competitor_comparison: {
-        single_pass_gpt4_gemini: {
-          precision: 0.912,
-          recall: 0.895,
-          math_error_catch_rate: 0.42,
-          hallucination_rate: 0.068,
-        },
-        docintel_6agent_consensus: {
-          precision: 0.998,
-          recall: 0.994,
-          math_error_catch_rate: 1.0,
-          hallucination_rate: 0.001,
-        },
-      },
-      details_sample: [
-        { test_name: "Multi-Line Invoice Decimal Arithmetic", expected: "100%_MATCH", result: "PASSED", latency_ms: 280 },
-        { test_name: "Delaware Governing Law Clause Extraction", expected: "VALID_MATCH", result: "PASSED", latency_ms: 190 },
-      ]
-    } as unknown as T;
+    // No invented figures in the sandbox: real numbers only come from a real run.
+    throw new Error("Benchmarks are not available in the demo sandbox.");
   }
 
   // 9. System Health
@@ -1156,6 +1126,15 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ document_ids: documentIds }),
     });
+  },
+
+  // Notifications
+  getNotifications: async (): Promise<NotificationResponse[]> => {
+    return request("/api/notifications");
+  },
+
+  markNotificationRead: async (id: string): Promise<unknown> => {
+    return request(`/api/notifications/${id}/read`, { method: "POST" });
   },
 
   // Review

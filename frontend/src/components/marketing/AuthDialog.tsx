@@ -74,6 +74,15 @@ export function AuthDialog() {
     setError(null);
   }, [mode, open]);
 
+  // /?signin=1&next=/review: sent here from a workspace page while signed out
+  const [next, setNext] = useState('/dashboard');
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const n = q.get('next') || '';
+    if (n.startsWith('/') && !n.startsWith('//')) setNext(n); // same-site paths only
+    if (q.get('signin') === '1') useAuthDialog.getState().show('signin');
+  }, []);
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -87,7 +96,7 @@ export function AuthDialog() {
       }
       setOpen(false);
       toast.success(mode === 'signin' ? 'Signed in' : 'Account created');
-      router.push('/dashboard');
+      router.push(next);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Something went wrong. Try again.';
       if (/2FA code required/i.test(msg)) {

@@ -1,169 +1,135 @@
 'use client';
 
-import React, { useState } from 'react';
+import React from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { useQuery } from '@tanstack/react-query';
+import { clsx } from 'clsx';
+import { LogOut, PanelLeftClose, PanelLeftOpen, Plus } from 'lucide-react';
+import { api } from '@/lib/api';
 import { useAuthStore } from '@/stores/auth';
 import { useUIStore } from '@/stores/ui';
 import { BrandLogo } from '@/components/ui/BrandLogo';
-import { api } from '@/lib/api';
-import { useQueryClient } from '@tanstack/react-query';
-import { toast } from 'react-hot-toast';
-import { 
-  LayoutDashboard, 
-  FileText, 
-  Eye, 
-  Search, 
-  BarChart3, 
-  LogOut, 
-  ChevronLeft, 
-  ChevronRight,
-  Globe,
-  Settings,
-  Award,
-  ShieldCheck,
-  Sparkles,
-  Loader2,
-  FolderSync
-} from 'lucide-react';
-import { clsx } from 'clsx';
-import { motion } from 'framer-motion';
+import { PRIMARY_NAV, SECONDARY_NAV, type NavItem } from './nav';
+import { useUploadDialog } from './useUploadDialog';
 
 export const Sidebar: React.FC = () => {
   const pathname = usePathname();
-  const queryClient = useQueryClient();
   const { user, logout } = useAuthStore();
   const { sidebarOpen, toggleSidebar } = useUIStore();
-  const [seeding, setSeeding] = useState(false);
+  const openUpload = useUploadDialog((s) => s.setOpen);
 
-  const handleSeedSandbox = async () => {
-    setSeeding(true);
-    try {
-      const res = await api.seedDemoSandbox();
-      queryClient.invalidateQueries({ queryKey: ['documents'] });
-      queryClient.invalidateQueries({ queryKey: ['kpis'] });
-      queryClient.invalidateQueries({ queryKey: ['charts'] });
-      toast.success(res.message || 'Sample test batch generated for inspection');
-    } catch (err: any) {
-      toast.error(err.message || 'Failed to seed demo sandbox');
-    } finally {
-      setSeeding(false);
-    }
+  const { data: queue } = useQuery({
+    queryKey: ['review-queue'],
+    queryFn: api.getReviewQueue,
+    refetchInterval: 20000,
+    staleTime: 10000,
+  });
+  const waiting = queue?.length ?? 0;
+
+  const item = (n: NavItem) => {
+    if (n.adminOnly && user?.role !== 'ADMIN') return null;
+    const active = pathname === n.href || pathname.startsWith(n.href + '/');
+    const Icon = n.icon;
+    const badge = n.href === '/review' && waiting > 0 ? waiting : null;
+    return (
+      <li key={n.href}>
+        <Link
+          href={n.href}
+          aria-current={active ? 'page' : undefined}
+          title={sidebarOpen ? undefined : n.label}
+          className={clsx(
+            'group relative flex h-8 items-center gap-2.5 rounded-md px-2.5 text-[13px] transition-colors',
+            active ? 'bg-white/[0.08] text-white' : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100',
+            !sidebarOpen && 'justify-center px-0',
+          )}
+        >
+          <Icon className={clsx('h-4 w-4 shrink-0', active ? 'text-white' : 'text-zinc-500 group-hover:text-zinc-300')} />
+          {sidebarOpen && <span className="flex-1 truncate">{n.label}</span>}
+          {badge !== null &&
+            (sidebarOpen ? (
+              <span className="tabular rounded-full bg-[#ff9f0a]/15 px-1.5 text-[11px] font-medium leading-5 text-[#ffb340]">
+                {badge}
+              </span>
+            ) : (
+              <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[#ff9f0a]" aria-label={`${badge} waiting`} />
+            ))}
+        </Link>
+      </li>
+    );
   };
-
-  const navItems = [
-    { label: 'Dashboard', path: '/dashboard', icon: LayoutDashboard },
-    { label: 'Documents', path: '/documents', icon: FileText },
-    { label: 'Review Studio', path: '/review', icon: Eye },
-    { label: 'Neural Search', path: '/search', icon: Search },
-    { label: 'Benchmarks', path: '/benchmarks', icon: Award },
-    { label: 'Web Discovery', path: '/crawl', icon: Globe },
-    { label: 'Spend Analytics', path: '/analytics', icon: BarChart3 },
-    ...(user?.role === 'ADMIN' ? [{ label: 'Admin Console', path: '/admin', icon: ShieldCheck }] : []),
-    { label: 'Settings', path: '/settings', icon: Settings },
-  ];
 
   return (
     <aside
+      aria-label="Workspace"
       className={clsx(
-        'relative z-20 hidden md:flex flex-col justify-between border-r border-white/[0.08] bg-[#0a0a0c]/90 backdrop-blur-3xl transition-all duration-300 ease-in-out select-none shrink-0 h-screen',
-        sidebarOpen ? 'w-60' : 'w-20'
+        'hidden h-screen shrink-0 flex-col border-r border-white/[0.06] bg-[#050505] md:flex',
+        sidebarOpen ? 'w-56' : 'w-14',
       )}
     >
-      <div className="flex flex-col gap-4 pt-4 px-3 overflow-y-auto scrollbar">
-        {/* Apple Brand Header */}
-        <div className="flex items-center justify-between h-10 px-2">
-          <Link href="/dashboard" className="flex items-center gap-2 overflow-hidden">
-            <BrandLogo size="sm" showWordmark={sidebarOpen} />
+      <div className={clsx('flex h-14 items-center', sidebarOpen ? 'justify-between px-3' : 'justify-center')}>
+        {sidebarOpen && (
+          <Link href="/dashboard" aria-label="Quorum overview" className="rounded-md px-1">
+            <BrandLogo size="sm" />
           </Link>
-          
-          {sidebarOpen && (
-            <button
-              onClick={toggleSidebar}
-              className="p-1 rounded-lg border border-white/5 bg-zinc-900/60 hover:bg-white/[0.06] text-zinc-400 hover:text-white cursor-pointer transition-colors"
-              title="Collapse sidebar"
-            >
-              <ChevronLeft className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </div>
-
-        {/* Navigation Items (Apple macOS Style) */}
-        <nav className="flex flex-col gap-0.5 mt-2">
-          {navItems.map((item) => {
-            const isActive = pathname.startsWith(item.path);
-            const Icon = item.icon;
-
-            return (
-              <Link
-                key={item.path}
-                href={item.path}
-                className={clsx(
-                  'group flex items-center justify-between py-2 px-3 rounded-xl text-xs font-medium transition-all duration-150 cursor-pointer relative',
-                  isActive
-                    ? 'bg-white/[0.1] text-white shadow-sm font-semibold'
-                    : 'text-zinc-400 hover:text-white hover:bg-white/[0.04]'
-                )}
-                title={!sidebarOpen ? item.label : undefined}
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <Icon className={clsx('h-4 w-4 shrink-0 transition-colors', isActive ? 'text-white' : 'text-zinc-400 group-hover:text-zinc-200')} />
-                  
-                  {sidebarOpen && (
-                    <span className="truncate">
-                      {item.label}
-                    </span>
-                  )}
-                </div>
-
-              </Link>
-            );
-          })}
-        </nav>
+        )}
+        <button
+          type="button"
+          onClick={toggleSidebar}
+          aria-label={sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
+          className="rounded-md p-1.5 text-zinc-500 transition-colors hover:bg-white/[0.06] hover:text-zinc-200"
+        >
+          {sidebarOpen ? <PanelLeftClose className="h-4 w-4" /> : <PanelLeftOpen className="h-4 w-4" />}
+        </button>
       </div>
 
-      {/* Expand Button (Minimized Mode) */}
-      {!sidebarOpen && (
+      <div className={clsx('pb-3', sidebarOpen ? 'px-3' : 'px-2')}>
         <button
-          onClick={toggleSidebar}
-          className="absolute -right-3 top-6 p-1 rounded-full border border-white/15 bg-[#121217] text-zinc-400 hover:text-white cursor-pointer transition-all z-30 shadow-md"
-          title="Expand sidebar"
+          type="button"
+          onClick={() => openUpload(true)}
+          className={clsx(
+            'flex h-8 w-full items-center justify-center gap-1.5 rounded-md bg-white text-[13px] font-medium text-black transition-opacity hover:opacity-90',
+          )}
+          title={sidebarOpen ? undefined : 'Upload documents'}
         >
-          <ChevronRight className="h-3 w-3" />
+          <Plus className="h-4 w-4" />
+          {sidebarOpen && 'Upload'}
         </button>
-      )}
+      </div>
 
-      {/* User Footer Profile & Sign Out */}
-      <div className="flex flex-col border-t border-white/[0.08] p-3 gap-2 bg-black/40">
+      <nav aria-label="Primary" className={clsx('flex-1 overflow-y-auto', sidebarOpen ? 'px-3' : 'px-2')}>
+        <ul className="space-y-0.5">{PRIMARY_NAV.map(item)}</ul>
+      </nav>
+
+      <div className={clsx('border-t border-white/[0.06] py-3', sidebarOpen ? 'px-3' : 'px-2')}>
+        <ul className="space-y-0.5">{SECONDARY_NAV.map(item)}</ul>
         {user && (
-          <div className="flex items-center gap-2.5 overflow-hidden px-1.5 py-1">
-            <div className="h-7 w-7 rounded-full bg-white/10 border border-white/15 flex items-center justify-center text-xs font-semibold text-white shrink-0">
-              {user.full_name ? user.full_name[0].toUpperCase() : 'U'}
+          <div className={clsx('mt-3 flex items-center gap-2.5', !sidebarOpen && 'justify-center')}>
+            <div
+              aria-hidden
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-zinc-800 text-[12px] font-medium text-zinc-200"
+            >
+              {(user.full_name || user.email || 'U')[0].toUpperCase()}
             </div>
             {sidebarOpen && (
-              <div className="flex flex-col min-w-0">
-                <span className="text-xs font-medium text-zinc-200 truncate">
-                  {user.full_name || 'User'}
-                </span>
-                <span className="text-[10px] text-zinc-500 font-mono">
-                  {user.role || 'OPERATOR'}
-                </span>
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-[13px] text-zinc-200">{user.full_name || user.email}</div>
+                <div className="text-[11px] capitalize text-zinc-500">{(user.role || '').toLowerCase()}</div>
               </div>
+            )}
+            {sidebarOpen && (
+              <button
+                type="button"
+                onClick={logout}
+                aria-label="Sign out"
+                title="Sign out"
+                className="rounded-md p-1.5 text-zinc-500 transition-colors hover:bg-white/[0.06] hover:text-zinc-200"
+              >
+                <LogOut className="h-4 w-4" />
+              </button>
             )}
           </div>
         )}
-
-        <button
-          onClick={logout}
-          className={clsx(
-            "flex items-center gap-2 py-1.5 px-2 rounded-lg text-xs font-normal text-zinc-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer",
-            !sidebarOpen && "justify-center px-0"
-          )}
-          title="Sign out of workspace"
-        >
-          <LogOut className="h-3.5 w-3.5 shrink-0" />
-          {sidebarOpen && <span>Sign Out</span>}
-        </button>
       </div>
     </aside>
   );

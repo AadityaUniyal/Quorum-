@@ -3,6 +3,7 @@ import type { NextConfig } from "next";
 const isVercel = Boolean(process.env.VERCEL);
 
 const nextConfig: NextConfig = {
+  devIndicators: false,
   // Use standalone output for Docker containers; Vercel handles its own serverless packaging
   ...(isVercel ? {} : { output: "standalone" }),
   async headers() {
@@ -21,6 +22,10 @@ const nextConfig: NextConfig = {
           {
             key: "Referrer-Policy",
             value: "strict-origin-when-cross-origin",
+          },
+          {
+            key: "Permissions-Policy",
+            value: "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
           },
         ],
       },

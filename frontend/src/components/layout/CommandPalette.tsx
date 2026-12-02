@@ -1,180 +1,155 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import * as Dialog from '@radix-ui/react-dialog';
+import { useQuery } from '@tanstack/react-query';
+import { clsx } from 'clsx';
+import { CornerDownLeft, FileText, Plus, Search } from 'lucide-react';
+import { api } from '@/lib/api';
+import { useAuthStore } from '@/stores/auth';
 import { useUIStore } from '@/stores/ui';
-import {
-  Search,
-  FileText,
-  BarChart2,
-  Shield,
-  Settings,
-  Bot,
-  RefreshCw,
-  DollarSign,
-  Activity,
-  Layers,
-  ArrowRight,
-  Sparkles,
-  Home
-} from 'lucide-react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { iosAudio } from '@/lib/iosAudio';
+import { PRIMARY_NAV, SECONDARY_NAV } from './nav';
+import { useUploadDialog } from './useUploadDialog';
+
+interface Entry {
+  id: string;
+  group: 'Actions' | 'Pages' | 'Documents';
+  label: string;
+  hint?: string;
+  icon: React.ComponentType<{ className?: string }>;
+  run: () => void;
+}
 
 export const CommandPalette: React.FC = () => {
-  const { commandPaletteOpen, setCommandPaletteOpen } = useUIStore();
-  const [query, setQuery] = useState('');
-  const [selectedIndex, setSelectedIndex] = useState(0);
   const router = useRouter();
+  const { commandPaletteOpen: open, setCommandPaletteOpen: setOpen } = useUIStore();
+  const { isAuthenticated, user } = useAuthStore();
+  const openUpload = useUploadDialog((s) => s.setOpen);
+  const [q, setQ] = useState('');
+  const [active, setActive] = useState(0);
 
-  // Register global ⌘K / Ctrl+K keyboard shortcut
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
+    const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        setCommandPaletteOpen(!commandPaletteOpen);
-      } else if (e.key === 'Escape' && commandPaletteOpen) {
-        setCommandPaletteOpen(false);
+        setOpen(!useUIStore.getState().commandPaletteOpen);
       }
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [commandPaletteOpen, setCommandPaletteOpen]);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [setOpen]);
 
-  // All 11 core routes configured for fast navigation
-  const commands = [
-    { name: 'Landing Page & Keynote Studio', icon: Home, href: '/', category: 'Core' },
-    { name: 'Executive Operations Dashboard', icon: BarChart2, href: '/dashboard', category: 'Core' },
-    { name: 'Document Library & Uploads', icon: FileText, href: '/documents', category: 'Documents' },
-    { name: '7-Agent Audit & Review Workspace', icon: Bot, href: '/review', category: 'Verification' },
-    { name: 'Semantic Search & Vector RAG Copilot', icon: Search, href: '/search', category: 'Intelligence' },
-    { name: 'Spend & Variance Analytics', icon: Activity, href: '/analytics', category: 'Intelligence' },
-    { name: 'Web Crawler Ingestion Core', icon: RefreshCw, href: '/crawl', category: 'System' },
-    { name: 'Benchmark & Accuracy Matrix', icon: Layers, href: '/benchmarks', category: 'System' },
-    { name: 'Subscription & Pricing Tiers', icon: DollarSign, href: '/pricing', category: 'Account' },
-    { name: 'Enterprise Admin Console', icon: Shield, href: '/admin', category: 'Administration' },
-    { name: 'System & ERP Integrations Settings', icon: Settings, href: '/settings', category: 'Administration' },
-  ];
+  const { data: docs = [] } = useQuery({
+    queryKey: ['documents', 'palette'],
+    queryFn: () => api.listDocuments(undefined, undefined, 0, 50),
+    enabled: open && isAuthenticated,
+    staleTime: 15000,
+  });
 
-  const filteredCommands = commands.filter((cmd) =>
-    cmd.name.toLowerCase().includes(query.toLowerCase()) ||
-    cmd.category.toLowerCase().includes(query.toLowerCase())
-  );
+  const entries = useMemo<Entry[]>(() => {
+    const go = (href: string) => () => router.push(href);
+    const list: Entry[] = [];
+    if (isAuthenticated) {
+      list.push({ id: 'upload', group: 'Actions', label: 'Upload documents', icon: Plus, run: () => openUpload(true) });
+    }
+    for (const n of [...PRIMARY_NAV, ...SECONDARY_NAV]) {
+      if (n.adminOnly && user?.role !== 'ADMIN') continue;
+      list.push({ id: n.href, group: 'Pages', label: n.label, hint: n.blurb, icon: n.icon, run: go(n.href) });
+    }
+    for (const d of docs) {
+      list.push({
+        id: d.id,
+        group: 'Documents',
+        label: d.filename,
+        hint: d.status.replace(/_/g, ' ').toLowerCase(),
+        icon: FileText,
+        run: go(`/documents/${d.id}`),
+      });
+    }
+    const needle = q.trim().toLowerCase();
+    return needle ? list.filter((e) => `${e.label} ${e.hint ?? ''}`.toLowerCase().includes(needle)) : list.slice(0, 18);
+  }, [docs, q, isAuthenticated, user?.role, router, openUpload]);
 
-  useEffect(() => {
-    setSelectedIndex(0);
-  }, [query]);
+  useEffect(() => setActive(0), [q, open]);
 
-  const handleSelect = (href: string) => {
-    iosAudio.playPop();
-    setCommandPaletteOpen(false);
-    setQuery('');
-    router.push(href);
+  const choose = (e?: Entry) => {
+    if (!e) return;
+    setOpen(false);
+    setQ('');
+    e.run();
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
+  const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      iosAudio.playTap();
-      setSelectedIndex((prev) => (prev + 1) % (filteredCommands.length || 1));
+      setActive((a) => Math.min(a + 1, entries.length - 1));
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
-      iosAudio.playTap();
-      setSelectedIndex((prev) => (prev - 1 + filteredCommands.length) % (filteredCommands.length || 1));
-    } else if (e.key === 'Enter' && filteredCommands[selectedIndex]) {
+      setActive((a) => Math.max(a - 1, 0));
+    } else if (e.key === 'Enter') {
       e.preventDefault();
-      handleSelect(filteredCommands[selectedIndex].href);
+      choose(entries[active]);
     }
   };
 
+  let lastGroup = '';
   return (
-    <AnimatePresence>
-      {commandPaletteOpen && (
-        <div className="fixed inset-0 z-50 flex items-start justify-center pt-20 p-4">
-          {/* Spring physics backdrop */}
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.2, ease: 'easeOut' }}
-            onClick={() => setCommandPaletteOpen(false)}
-            className="fixed inset-0 bg-black/80 backdrop-blur-2xl"
-          />
-
-          {/* Spring physics palette panel in Apple Obsidian Titanium */}
-          <motion.div
-            initial={{ opacity: 0, scale: 0.95, y: -16 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.95, y: -16 }}
-            transition={{ type: 'spring', stiffness: 450, damping: 32 }}
-            className="relative w-full max-w-xl rounded-3xl bg-[#0A0A0C]/95 border border-white/[0.12] shadow-[0_32px_80px_rgba(0,0,0,0.9)] backdrop-blur-3xl overflow-hidden z-10 text-white font-sans select-none"
-          >
-            {/* Search Input Bar */}
-            <div className="p-4 border-b border-white/[0.08] flex items-center gap-3 bg-zinc-900/60">
-              <Search className="w-4 h-4 text-[#0071e3] shrink-0" />
-              <input
-                type="text"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={handleKeyDown}
-                placeholder="Search actions, documents, or navigation (↑↓ to move, Enter to run)..."
-                className="w-full bg-transparent text-sm text-[#f5f5f7] placeholder-[#86868b] focus:outline-none tracking-tight font-light"
-                autoFocus
-              />
-              <kbd className="px-2 py-0.5 text-[10px] uppercase font-mono bg-white/[0.06] border border-white/10 text-[#a1a1a6] rounded-md">
-                ESC
-              </kbd>
-            </div>
-
-            {/* Results List */}
-            <div className="max-h-80 overflow-y-auto p-2 space-y-1">
-              {filteredCommands.length === 0 ? (
-                <div className="p-8 text-center text-xs text-[#86868b] font-light">
-                  No matching commands found.
-                </div>
-              ) : (
-                filteredCommands.map((cmd, idx) => {
-                  const Icon = cmd.icon;
-                  const isSelected = selectedIndex === idx;
-                  return (
-                    <button
-                      key={cmd.href}
-                      onClick={() => handleSelect(cmd.href)}
-                      onMouseEnter={() => setSelectedIndex(idx)}
-                      className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-xs font-medium transition-all duration-150 cursor-pointer ${
-                        isSelected
-                          ? 'bg-white text-black shadow-md'
-                          : 'text-[#f5f5f7] hover:bg-white/[0.06]'
-                      }`}
-                    >
-                      <div className="flex items-center gap-3">
-                        <Icon className={`w-4 h-4 shrink-0 ${isSelected ? 'text-black' : 'text-[#0071e3]'}`} />
-                        <span>{cmd.name}</span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <span className={`text-[10px] font-mono px-2 py-0.5 rounded-full ${
-                          isSelected ? 'bg-black/10 text-black' : 'bg-white/[0.04] text-[#86868b] border border-white/5'
-                        }`}>
-                          {cmd.category}
-                        </span>
-                        {isSelected && <ArrowRight className="w-3.5 h-3.5 text-black" />}
-                      </div>
-                    </button>
-                  );
-                })
-              )}
-            </div>
-
-            {/* Command Palette Footer */}
-            <div className="px-4 py-2.5 border-t border-white/[0.06] bg-zinc-900/75 flex items-center justify-between text-[10px] text-[#86868b] font-mono">
-              <span className="flex items-center gap-1.5">
-                <Sparkles className="w-3 h-3 text-[#0071e3]" /> Quorum OS Global Dispatch
-              </span>
-              <span>11 Core Routes Available</span>
-            </div>
-          </motion.div>
-        </div>
-      )}
-    </AnimatePresence>
+    <Dialog.Root open={open} onOpenChange={setOpen}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px]" />
+        <Dialog.Content
+          onKeyDown={onKeyDown}
+          className="fixed left-1/2 top-[14vh] z-50 w-[min(92vw,600px)] -translate-x-1/2 overflow-hidden rounded-xl border border-white/[0.1] bg-[#0c0c0e] text-white shadow-[0_40px_120px_-20px_rgba(0,0,0,0.95)]"
+        >
+          <Dialog.Title className="sr-only">Search Quorum</Dialog.Title>
+          <div className="flex items-center gap-2.5 border-b border-white/[0.08] px-4">
+            <Search className="h-4 w-4 text-zinc-500" />
+            <input
+              autoFocus
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="Jump to a page or document…"
+              aria-label="Search pages and documents"
+              role="combobox"
+              aria-expanded="true"
+              aria-controls="palette-list"
+              aria-activedescendant={entries[active] ? `pal-${entries[active].id}` : undefined}
+              className="h-12 flex-1 bg-transparent text-[15px] text-white placeholder:text-zinc-500 focus:outline-none"
+            />
+            <kbd className="rounded border border-white/10 px-1.5 font-mono text-[10px] text-zinc-500">esc</kbd>
+          </div>
+          <ul id="palette-list" role="listbox" className="max-h-[50vh] overflow-y-auto p-1.5">
+            {entries.length === 0 && <li className="px-3 py-8 text-center text-[13px] text-zinc-500">No matches</li>}
+            {entries.map((e, i) => {
+              const header = e.group !== lastGroup ? e.group : null;
+              lastGroup = e.group;
+              const Icon = e.icon;
+              return (
+                <React.Fragment key={e.id}>
+                  {header && <li className="px-3 pb-1 pt-2.5 text-[11px] font-medium text-zinc-500">{header}</li>}
+                  <li
+                    id={`pal-${e.id}`}
+                    role="option"
+                    aria-selected={i === active}
+                    onMouseMove={() => setActive(i)}
+                    onClick={() => choose(e)}
+                    className={clsx(
+                      'flex h-10 cursor-pointer items-center gap-3 rounded-lg px-3 text-[14px]',
+                      i === active ? 'bg-white/[0.07] text-white' : 'text-zinc-300',
+                    )}
+                  >
+                    <Icon className="h-4 w-4 shrink-0 text-zinc-500" />
+                    <span className="truncate">{e.label}</span>
+                    {e.hint && <span className="ml-auto hidden truncate pl-4 text-[12px] text-zinc-500 sm:block">{e.hint}</span>}
+                    {i === active && <CornerDownLeft className="h-3.5 w-3.5 shrink-0 text-zinc-500" />}
+                  </li>
+                </React.Fragment>
+              );
+            })}
+          </ul>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 };

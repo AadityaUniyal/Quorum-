@@ -1,442 +1,228 @@
-'use client';
+import React from 'react';
+import type { Metadata } from 'next';
+import { ArrowUpRight, Plus } from 'lucide-react';
+import { SiteNav } from '@/components/marketing/SiteNav';
+import { Closing } from '@/components/marketing/Closing';
+import { AuthDialog } from '@/components/marketing/AuthDialog';
+import { EVAL_URL } from '@/components/marketing/Results';
+import { SignupButton } from '@/components/pricing/SignupButton';
 
-import React, { useState } from 'react';
-import {
-  Check,
-  Zap,
-  Building2,
-  Rocket,
-  HelpCircle,
-  ArrowRight,
-  ShieldCheck,
-  ChevronRight,
-  ArrowLeft,
-  Sparkles,
-  Lock,
-  X
-} from 'lucide-react';
-import { motion, AnimatePresence } from 'framer-motion';
-import clsx from 'clsx';
-import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { BrandLogo } from '@/components/ui/BrandLogo';
-import { useAuthStore } from '@/stores/auth';
-import { DEMO_MODE_ENABLED } from '@/lib/api';
-import { toast } from 'react-hot-toast';
+export const metadata: Metadata = {
+  title: 'Pricing',
+  description:
+    'Quorum is free while it is in preview, and open source under the MIT licence so you can run it on your own servers.',
+};
 
-const plans = [
+const REPO = 'https://github.com/AadityaUniyal/Quorum-';
+const DEPLOY_URL = `${REPO}/blob/main/DEPLOY.md`;
+const LICENSE_URL = `${REPO}/blob/main/LICENSE`;
+
+/** Only features that exist in this repository. Keep in step with the backend before adding a line. */
+const FEATURES = [
+  { title: 'PDFs, images and Word files', body: 'Upload invoices and receipts as PDF, PNG, JPEG, TIFF or DOCX. Scans and photos are read with OCR.' },
+  { title: 'Every value located on the page', body: 'Each extracted field points back to where it is printed, drawn over the original page.' },
+  { title: 'Arithmetic re-checked', body: 'Subtotal, tax and total are recomputed from the document, and contradictions are flagged.' },
   {
-    id: 'developer',
-    name: 'Developer',
-    badge: 'API & Sandbox',
-    description: 'For engineers & ML teams requiring deterministic math and spatial OCR extraction.',
-    price: {
-      monthly: 99,
-      annual: 79,
-    },
-    payAsYouGo: '$0.08 per document overage',
-    features: [
-      'Up to 1,500 documents / month',
-      '7-agent consensus arbitration core',
-      'Python SDK & REST API streaming',
-      '1000 × 1000 coordinate spatial grounding',
-      'Deterministic decimal math audit',
-      'Neon PostgreSQL dedicated schema',
-    ],
-    cta: 'Start 14-Day Free Trial',
-    popular: false,
-    icon: Zap,
-    glow: 'from-blue-500/20 via-transparent to-transparent',
+    title: 'Calibrated confidence, per field',
+    body: 'Fields it can stand behind are accepted; everything else goes to a review queue for a person.',
+  },
+  { title: 'Search', body: 'Find documents by what they say, not just by file name.' },
+  { title: 'Audit trail', body: 'Uploads, checks, approvals and corrections are recorded with who did them and when.' },
+  { title: 'Roles', body: 'Admin, operator, reviewer and viewer, each with its own permissions.' },
+  { title: 'Two-factor sign-in', body: 'Optional authenticator-app (TOTP) codes on every account.' },
+];
+
+const FAQ: { q: string; a: React.ReactNode }[] = [
+  {
+    q: 'Will it stay free?',
+    a: (
+      <>
+        Quorum has no billing system and nothing on this site asks for payment details. The hosted preview is a portfolio
+        deployment on free-tier hosting, so it may be reset or taken down. Self-hosting does not depend on it.
+      </>
+    ),
   },
   {
-    id: 'business',
-    name: 'Business Pro',
-    badge: 'Most Popular',
-    description: 'For growing finance and compliance teams automating invoices, POs, and contracts.',
-    price: {
-      monthly: 399,
-      annual: 319,
-    },
-    payAsYouGo: '$0.05 per document overage',
-    features: [
-      'Up to 15,000 documents / month',
-      'Priority multi-engine routing (Groq + Gemini)',
-      '1-Click ERP dispatch (SAP, NetSuite, QBO)',
-      'Human-in-the-loop audit workspace',
-      'Role-based access & SSO integration',
-      'Real-time spend anomaly & tax variance alerts',
-      '24/7 Priority SLA & Dedicated Slack channel',
-    ],
-    cta: 'Start 14-Day Free Trial',
-    popular: true,
-    icon: Building2,
-    glow: 'from-blue-500/30 via-indigo-500/10 to-transparent',
+    q: 'Where does my data go?',
+    a: (
+      <>
+        Self-hosted, files, extracted fields and the audit trail live in your own PostgreSQL database. Document text leaves
+        your servers only if you configure a Gemini or Groq API key, in which case it is sent to that provider for
+        extraction; without a key Quorum uses its built-in rule-based extractor. On the hosted preview, data is stored in
+        the preview&rsquo;s database, so do not upload anything confidential there.
+      </>
+    ),
   },
   {
-    id: 'enterprise',
-    name: 'Enterprise Sovereign',
-    badge: 'Custom Deployment',
-    description: 'For multinational enterprises with air-gapped security and bespoke compliance SLAs.',
-    price: {
-      monthly: null,
-      annual: null,
-    },
-    customPricing: true,
-    payAsYouGo: 'Volume tiered enterprise pricing',
-    features: [
-      'Unlimited documents & historical archive',
-      'Self-hosted VPC or On-Premise deployment',
-      'Custom fine-tuned consensus agents',
-      'SOC 2 Type II & HIPAA certified compliance',
-      'Dedicated Customer Success Architect',
-      'Cryptographic tamper-proof audit receipts',
-      '99.99% Guaranteed uptime SLA',
-    ],
-    cta: 'Contact Sovereign Sales',
-    popular: false,
-    icon: Rocket,
-    glow: 'from-purple-500/20 via-transparent to-transparent',
+    q: 'How accurate is it?',
+    a: (
+      <>
+        On 326 held-out real receipts (ICDAR-2019 SROIE), it removed 45.3% of human field checks while staying at least
+        98.6% precise on the fields it accepted on its own. Company names were right 60.4% of the time, so they always go
+        to a person. These are Malaysian receipts; other documents need their own validation.{' '}
+        <a href={EVAL_URL} target="_blank" rel="noreferrer" className="text-[#2997ff] hover:underline">
+          Read how it was measured
+        </a>
+        .
+      </>
+    ),
+  },
+  {
+    q: 'Can I modify it or use it commercially?',
+    a: (
+      <>
+        Yes. The{' '}
+        <a href={LICENSE_URL} target="_blank" rel="noreferrer" className="text-[#2997ff] hover:underline">
+          MIT licence
+        </a>{' '}
+        allows use, modification and redistribution, commercial included, as long as the copyright and licence notice are
+        kept. It comes without any warranty.
+      </>
+    ),
+  },
+  {
+    q: 'Is there support or an uptime guarantee?',
+    a: (
+      <>
+        No. There is no paid support and no SLA. Bugs and questions go to{' '}
+        <a href={`${REPO}/issues`} target="_blank" rel="noreferrer" className="text-[#2997ff] hover:underline">
+          GitHub issues
+        </a>
+        .
+      </>
+    ),
   },
 ];
 
-const faqs = [
-  {
-    question: 'How does Quorum guarantee zero financial hallucination?',
-    answer: 'Standard LLMs approximate mathematical tokens. Quorum uses a 7-agent consensus pipeline combined with deterministic Python decimal arithmetic engines to recalculate line items, subtotals, and taxes down to Δ == $0.00.',
-  },
-  {
-    question: 'What file formats and layout structures are supported?',
-    answer: 'Quorum processes native PDFs, scanned raster documents (PNG, JPG, TIFF), complex multi-page financial statements, tables, and handwritten signatures with 1000 × 1000 spatial coordinate grounding.',
-  },
-  {
-    question: 'Can I integrate Quorum directly into my existing ERP or accounting system?',
-    answer: 'Yes. Quorum provides native certified export targets for SAP S/4HANA, Oracle NetSuite, QuickBooks Online, and universal double-entry JSON/CSV schemas.',
-  },
-  {
-    question: 'Is my financial and corporate data private and secure?',
-    answer: 'Absolutely. We enforce a clean-slate architecture isolated by tenant in Neon PostgreSQL. We never train public models on customer documents, and all data is encrypted at rest (AES-256) and in transit (TLS 1.3).',
-  },
-];
+function Bullet({ children }: { children: React.ReactNode }) {
+  return (
+    <li className="flex gap-3 text-[15px] leading-relaxed text-zinc-300">
+      <span className="mt-[9px] h-1.5 w-1.5 shrink-0 rounded-full bg-zinc-500" aria-hidden />
+      <span>{children}</span>
+    </li>
+  );
+}
 
 export default function PricingPage() {
-  const [billingCycle, setBillingCycle] = useState<'monthly' | 'annual'>('annual');
-  const [selectedPlan, setSelectedPlan] = useState<typeof plans[0] | null>(null);
-  const [showCheckoutModal, setShowCheckoutModal] = useState(false);
-  const [isProcessing, setIsProcessing] = useState(false);
-  const router = useRouter();
-  const { user, loginAsDemoUser } = useAuthStore();
-
-  const handleSelectPlan = (plan: typeof plans[0]) => {
-    setSelectedPlan(plan);
-    setShowCheckoutModal(true);
-  };
-
-  const handleConfirmSubscription = () => {
-    setIsProcessing(true);
-    setTimeout(() => {
-      setIsProcessing(false);
-      setShowCheckoutModal(false);
-      if (!user) {
-        if (DEMO_MODE_ENABLED) {
-          loginAsDemoUser('ADMIN');
-        } else {
-          toast('Billing is not enabled yet. Create a free account to get started.');
-          router.push('/');
-          return;
-        }
-      }
-      toast.success(`Welcome to Quorum ${selectedPlan?.name}! Clean workspace active.`);
-      router.push('/dashboard');
-    }, 900);
-  };
-
   return (
-    <div className="min-h-screen bg-black text-white font-sans selection:bg-blue-500/30 overflow-x-hidden antialiased">
-      
-      {/* Top Navbar */}
-      <header className="sticky top-0 z-40 w-full border-b border-white/[0.08] bg-black/80 backdrop-blur-2xl">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between">
-          <div className="flex items-center gap-6">
-            <Link href="/" className="flex items-center gap-2 text-zinc-400 hover:text-white transition-colors text-xs font-medium">
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Back to Overview</span>
-            </Link>
-            <div className="h-4 w-[1px] bg-white/10" />
-            <BrandLogo size="sm" />
-          </div>
+    <div className="bg-black text-white">
+      <SiteNav />
 
-          <div className="flex items-center gap-3">
-            <Link
-              href="/dashboard"
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-xs font-medium text-zinc-200 hover:text-white border border-white/10 transition-all cursor-pointer"
+      <section aria-labelledby="pricing-title" className="mx-auto max-w-6xl px-4 pb-20 pt-32 sm:px-6 sm:pb-28 sm:pt-40">
+        <div className="mx-auto max-w-3xl text-center">
+          <p className="text-[13px] font-medium tracking-wide text-[#2997ff]">Pricing</p>
+          <h1
+            id="pricing-title"
+            className="text-balance mt-4 text-[clamp(2.75rem,7vw,5rem)] font-semibold leading-[1] tracking-[-0.03em]"
+          >
+            Free to use. Free to run yourself.
+          </h1>
+          <p className="text-pretty mx-auto mt-6 max-w-2xl text-[clamp(1.05rem,2vw,1.25rem)] leading-relaxed text-zinc-400">
+            There are no paid plans. Use the hosted preview at no cost, or take the source and run your own copy. Quorum is
+            open source under the MIT licence.
+          </p>
+        </div>
+
+        <div className="mt-16 grid gap-4 lg:grid-cols-2">
+          <article aria-labelledby="plan-hosted" className="flex flex-col rounded-3xl border border-white/[0.08] bg-[#0a0a0a] p-7 sm:p-9">
+            <h2 id="plan-hosted" className="text-[15px] font-medium text-zinc-400">
+              Hosted preview
+            </h2>
+            <p className="mt-3 text-[56px] font-semibold leading-none tracking-[-0.03em]">Free</p>
+            <p className="mt-2 text-[15px] text-zinc-500">while Quorum is in preview · no card asked for</p>
+            <ul className="mt-8 space-y-3">
+              <Bullet>Create an account and start uploading. Everything listed below is included.</Bullet>
+              <Bullet>
+                Runs on free-tier hosting: the first request after a quiet spell can take 30 to 60 seconds, and large scans may
+                be too much for it.
+              </Bullet>
+              <Bullet>Meant for trying Quorum on sample documents, not for confidential or customer data.</Bullet>
+            </ul>
+            <div className="mt-auto pt-10">
+              <SignupButton />
+            </div>
+          </article>
+
+          <article aria-labelledby="plan-self" className="flex flex-col rounded-3xl border border-white/[0.08] bg-[#0a0a0a] p-7 sm:p-9">
+            <h2 id="plan-self" className="text-[15px] font-medium text-zinc-400">
+              Self-hosted
+            </h2>
+            <p className="mt-3 text-[56px] font-semibold leading-none tracking-[-0.03em]">MIT</p>
+            <p className="mt-2 text-[15px] text-zinc-500">open source · your servers, your database</p>
+            <ul className="mt-8 space-y-3">
+              <Bullet>The whole application: Next.js frontend, FastAPI backend, PostgreSQL schema and migrations.</Bullet>
+              <Bullet>
+                A Dockerfile and docker-compose file are included, and DEPLOY.md walks through a Vercel, Render and Neon setup
+                step by step.
+              </Bullet>
+              <Bullet>Works without any API key using the built-in rule-based extractor; add a Gemini or Groq key if you want an LLM in the loop.</Bullet>
+            </ul>
+            <div className="mt-auto flex flex-col gap-3 pt-10 sm:flex-row">
+              <a
+                href={REPO}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex h-11 items-center justify-center gap-1 rounded-full border border-white/15 px-6 text-[15px] text-white hover:bg-white/5"
+              >
+                View on GitHub <ArrowUpRight className="h-4 w-4" />
+              </a>
+              <a
+                href={DEPLOY_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex h-11 items-center justify-center gap-1 rounded-full px-4 text-[15px] text-[#2997ff] hover:underline"
+              >
+                Read DEPLOY.md <ArrowUpRight className="h-4 w-4" />
+              </a>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <section aria-labelledby="features-title" className="bg-[#f5f5f7] text-[#1d1d1f]">
+        <div className="mx-auto max-w-6xl px-4 py-24 sm:px-6 sm:py-32">
+          <div className="max-w-3xl">
+            <p className="text-[13px] font-medium tracking-wide text-[#0066cc]">What you get</p>
+            <h2
+              id="features-title"
+              className="text-balance mt-3 text-[clamp(2.25rem,5.5vw,4rem)] font-semibold leading-[1.02] tracking-[-0.03em]"
             >
-              <span>Workspace</span>
-              <ChevronRight className="w-3.5 h-3.5" />
-            </Link>
+              The same software either way.
+            </h2>
+            <p className="text-pretty mt-5 text-[clamp(1.05rem,2vw,1.25rem)] leading-relaxed text-[#6e6e73]">
+              Nothing is held back for a higher tier, because there isn&rsquo;t one.
+            </p>
           </div>
-        </div>
-      </header>
-
-      {/* Hero Header */}
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-20 pb-16 text-center">
-        <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full border border-white/10 bg-white/[0.04] text-[11px] text-zinc-300 font-medium tracking-wide mb-6 backdrop-blur-md">
-          <Sparkles className="w-3.5 h-3.5 text-blue-400" />
-          <span>Transparent Enterprise Pricing — Zero Hidden Overage Fees</span>
-        </div>
-
-        <h1 className="text-4xl sm:text-6xl font-semibold tracking-tight leading-[1.1] text-white max-w-3xl mx-auto">
-          Predictable investment. <br />
-          <span className="text-zinc-400">Mathematical certainty.</span>
-        </h1>
-
-        <p className="mt-4 text-sm sm:text-base text-zinc-400 max-w-xl mx-auto font-light leading-relaxed">
-          Every plan includes our 7-agent consensus pipeline, spatial coordinate verification, and 1-click ERP integration.
-        </p>
-
-        {/* Apple-Style Billing Switcher */}
-        <div className="inline-flex items-center gap-2 mt-8 p-1 bg-white/[0.04] border border-white/10 rounded-full backdrop-blur-xl">
-          <button
-            onClick={() => setBillingCycle('monthly')}
-            className={clsx(
-              'px-5 py-1.5 rounded-full text-xs font-medium transition-all duration-200 cursor-pointer',
-              billingCycle === 'monthly'
-                ? 'bg-white text-black shadow-md'
-                : 'text-zinc-400 hover:text-zinc-200'
-            )}
-          >
-            Monthly Billing
-          </button>
-          <button
-            onClick={() => setBillingCycle('annual')}
-            className={clsx(
-              'px-5 py-1.5 rounded-full text-xs font-medium transition-all duration-200 cursor-pointer flex items-center gap-1.5',
-              billingCycle === 'annual'
-                ? 'bg-white text-black shadow-md'
-                : 'text-zinc-400 hover:text-zinc-200'
-            )}
-          >
-            <span>Annual Billing</span>
-            <span className="px-2 py-0.5 bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[10px] font-semibold rounded-full font-mono">
-              Save 20%
-            </span>
-          </button>
-        </div>
-      </div>
-
-      {/* Pricing Cards Grid */}
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pb-24">
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          {plans.map((plan, idx) => {
-            const Icon = plan.icon;
-            const price = plan.customPricing
-              ? null
-              : billingCycle === 'monthly'
-              ? plan.price.monthly
-              : plan.price.annual;
-
-            return (
-              <motion.div
-                key={plan.id}
-                initial={{ opacity: 0, y: 15 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.4, delay: idx * 0.1 }}
-                className={clsx(
-                  'relative rounded-3xl p-7 flex flex-col justify-between transition-all duration-300 backdrop-blur-2xl select-none',
-                  plan.popular
-                    ? 'bg-[#101015]/95 border-2 border-blue-500/60 shadow-[0_0_40px_rgba(59,130,246,0.15)]'
-                    : 'bg-[#0d0d11]/90 border border-white/[0.08] hover:border-white/20'
-                )}
-              >
-                {plan.popular && (
-                  <div className="absolute -top-3 left-1/2 -translate-x-1/2 px-3.5 py-0.5 rounded-full bg-blue-500 text-white text-[10px] font-semibold tracking-wider uppercase shadow-md">
-                    Recommended Choice
-                  </div>
-                )}
-
-                <div>
-                  <div className="flex items-center justify-between mb-4">
-                    <div className="w-10 h-10 rounded-2xl bg-white/[0.04] border border-white/10 flex items-center justify-center text-white">
-                      <Icon className="w-5 h-5 text-blue-400" />
-                    </div>
-                    <span className="text-[10px] font-mono px-2.5 py-0.5 rounded-full bg-white/[0.04] text-zinc-400 border border-white/5">
-                      {plan.badge}
-                    </span>
-                  </div>
-
-                  <h3 className="text-xl font-semibold text-white tracking-tight">{plan.name}</h3>
-                  <p className="text-xs text-zinc-400 mt-1.5 font-light leading-relaxed min-h-[36px]">
-                    {plan.description}
-                  </p>
-
-                  <div className="my-6 pt-5 border-t border-white/5">
-                    {plan.customPricing ? (
-                      <div>
-                        <div className="text-3xl font-semibold text-white font-mono">Custom</div>
-                        <div className="text-[11px] text-zinc-500 mt-0.5">Tailored to enterprise SLA</div>
-                      </div>
-                    ) : (
-                      <div>
-                        <div className="flex items-baseline gap-1.5">
-                          <span className="text-4xl font-semibold text-white font-mono">${price}</span>
-                          <span className="text-xs text-zinc-400">/ month</span>
-                        </div>
-                        <div className="text-[11px] text-emerald-400 font-mono mt-1">
-                          {billingCycle === 'annual' ? `Billed annually ($${price! * 12}/yr)` : 'Billed monthly'}
-                        </div>
-                      </div>
-                    )}
-                    <div className="text-[11px] text-zinc-500 mt-2 font-mono">{plan.payAsYouGo}</div>
-                  </div>
-
-                  <div className="space-y-2.5 mb-8">
-                    <div className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider">
-                      Included Capabilities:
-                    </div>
-                    {plan.features.map((feature, fIdx) => (
-                      <div key={fIdx} className="flex items-start gap-2.5 text-xs text-zinc-300 font-light">
-                        <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
-                        <span>{feature}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                <button
-                  onClick={() => handleSelectPlan(plan)}
-                  className={clsx(
-                    'w-full py-3 rounded-2xl text-xs font-semibold transition-all duration-200 cursor-pointer flex items-center justify-center gap-2 active:scale-95 shadow-lg',
-                    plan.popular
-                      ? 'bg-white text-black hover:bg-zinc-200'
-                      : 'bg-white/[0.06] hover:bg-white/[0.12] text-white border border-white/10'
-                  )}
-                >
-                  <span>{plan.cta}</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              </motion.div>
-            );
-          })}
-        </div>
-
-        {/* Enterprise Security Banner */}
-        <div className="mt-16 p-8 rounded-3xl bg-zinc-950/70 border border-white/[0.08] flex flex-col md:flex-row items-center justify-between gap-6">
-          <div className="flex items-center gap-4">
-            <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 shrink-0">
-              <ShieldCheck className="w-6 h-6" />
-            </div>
-            <div>
-              <h4 className="text-base font-semibold text-white">Sovereign Enterprise & On-Premise Requirements?</h4>
-              <p className="text-xs text-zinc-400 font-light mt-0.5">
-                We support private cloud deployment (AWS, GCP, Azure, Sovereign Enclaves) with dedicated GPU routing.
-              </p>
-            </div>
-          </div>
-          <button
-            onClick={() => handleSelectPlan(plans[2])}
-            className="shrink-0 px-5 py-2.5 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-xs font-medium text-white border border-white/10 transition-all cursor-pointer"
-          >
-            Talk to Solutions Architect
-          </button>
-        </div>
-
-        {/* FAQ Accordion Section */}
-        <div className="mt-20 max-w-3xl mx-auto">
-          <div className="text-center mb-10">
-            <span className="text-[11px] font-semibold tracking-widest text-zinc-500 uppercase">
-              Frequently Asked Questions
-            </span>
-            <h3 className="text-2xl font-semibold text-white mt-1">Everything You Need to Know</h3>
-          </div>
-
-          <div className="space-y-3">
-            {faqs.map((faq, idx) => (
-              <div
-                key={idx}
-                className="p-5 rounded-2xl bg-zinc-950/60 border border-white/[0.06] hover:border-white/15 transition-colors"
-              >
-                <div className="flex items-center gap-2.5 text-sm font-medium text-white">
-                  <HelpCircle className="w-4 h-4 text-blue-400 shrink-0" />
-                  <span>{faq.question}</span>
-                </div>
-                <p className="mt-2.5 text-xs text-zinc-400 pl-6.5 font-light leading-relaxed">
-                  {faq.answer}
-                </p>
+          <dl className="mt-14 grid gap-px overflow-hidden rounded-3xl bg-black/[0.08] sm:grid-cols-2 lg:grid-cols-4">
+            {FEATURES.map((f) => (
+              <div key={f.title} className="bg-white p-7">
+                <dt className="text-[17px] font-medium leading-snug">{f.title}</dt>
+                <dd className="mt-2 text-[14px] leading-relaxed text-[#6e6e73]">{f.body}</dd>
               </div>
             ))}
-          </div>
+          </dl>
         </div>
-      </div>
+      </section>
 
-      {/* Checkout / Confirmation Modal */}
-      <AnimatePresence>
-        {showCheckoutModal && selectedPlan && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setShowCheckoutModal(false)}
-              className="fixed inset-0 bg-black/80 backdrop-blur-2xl"
-            />
+      <section aria-labelledby="faq-title" className="mx-auto max-w-3xl px-4 py-24 sm:px-6 sm:py-32">
+        <h2 id="faq-title" className="text-balance text-[clamp(2rem,4.5vw,3rem)] font-semibold leading-[1.05] tracking-[-0.03em]">
+          Questions
+        </h2>
+        <div className="mt-10 divide-y divide-white/[0.08] border-y border-white/[0.08]">
+          {FAQ.map((f) => (
+            <details key={f.q} className="group">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-6 py-5 text-[17px] font-medium text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2997ff] [&::-webkit-details-marker]:hidden">
+                {f.q}
+                <Plus className="h-5 w-5 shrink-0 text-zinc-500 transition-transform group-open:rotate-45" aria-hidden />
+              </summary>
+              <p className="text-pretty pb-6 pr-10 text-[15px] leading-relaxed text-zinc-400">{f.a}</p>
+            </details>
+          ))}
+        </div>
+      </section>
 
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95, y: 10 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 10 }}
-              className="relative w-full max-w-md rounded-3xl bg-[#0f0f14]/95 border border-white/15 p-7 shadow-2xl backdrop-blur-3xl z-10 text-white"
-            >
-              <button
-                onClick={() => setShowCheckoutModal(false)}
-                className="absolute top-5 right-5 p-1.5 rounded-full bg-white/5 hover:bg-white/10 text-zinc-400 hover:text-white transition-all cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-
-              <div className="flex items-center gap-3 mb-4">
-                <div className="w-10 h-10 rounded-2xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400">
-                  <Lock className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="text-lg font-semibold text-white">Activate {selectedPlan.name}</h3>
-                  <p className="text-xs text-zinc-400">14-day full access sandbox included</p>
-                </div>
-              </div>
-
-              <div className="my-5 p-4 rounded-2xl bg-zinc-900/50 border border-white/5 space-y-2 font-mono text-xs">
-                <div className="flex justify-between text-zinc-400">
-                  <span>Selected Tier</span>
-                  <span className="text-white font-semibold">{selectedPlan.name}</span>
-                </div>
-                <div className="flex justify-between text-zinc-400">
-                  <span>Billing Cycle</span>
-                  <span className="text-white capitalize">{billingCycle}</span>
-                </div>
-                <div className="flex justify-between text-zinc-400">
-                  <span>Starting Balance Due</span>
-                  <span className="text-emerald-400 font-semibold">$0.00 (Trial Active)</span>
-                </div>
-              </div>
-
-              <div className="space-y-3">
-                <button
-                  onClick={handleConfirmSubscription}
-                  disabled={isProcessing}
-                  className="w-full py-3 rounded-2xl bg-white text-black font-semibold text-xs hover:bg-zinc-200 transition-all cursor-pointer flex items-center justify-center gap-2"
-                >
-                  {isProcessing ? 'Initializing Workspace...' : 'Confirm & Launch Workspace'}
-                </button>
-                <button
-                  onClick={() => setShowCheckoutModal(false)}
-                  className="w-full py-2.5 rounded-2xl bg-transparent text-xs text-zinc-400 hover:text-white transition-colors cursor-pointer"
-                >
-                  Cancel
-                </button>
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
-
+      <Closing />
+      <AuthDialog />
     </div>
   );
 }

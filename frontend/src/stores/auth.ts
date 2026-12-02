@@ -6,6 +6,8 @@ interface AuthState {
   isAuthenticated: boolean;
   isLoading: boolean;
   isDemoMode: boolean;
+  /** true once the first session check has finished (signed in or not) */
+  sessionChecked: boolean;
   login: (email: string, password: string, totpCode?: string) => Promise<void>;
   register: (email: string, password: string, name: string, role: string) => Promise<void>;
   loginAsDemoUser: (role?: string) => void;
@@ -21,6 +23,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   isAuthenticated: false,
   isLoading: false,
   isDemoMode: false,
+  sessionChecked: false,
 
   setUser: (user: UserResponse) => {
     set({ user, isAuthenticated: true });
@@ -78,7 +81,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     if (typeof window !== 'undefined') {
       const explicitLogout = localStorage.getItem('docintel_explicit_logout');
       if (explicitLogout) {
-        set({ user: null, isAuthenticated: false, isDemoMode: false });
+        set({ user: null, isAuthenticated: false, isDemoMode: false, sessionChecked: true });
         return;
       }
 
@@ -88,7 +91,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         try {
           const parsed = JSON.parse(storedDemo);
           if (parsed && parsed.email) {
-            set({ user: parsed, isAuthenticated: true, isDemoMode: true });
+            set({ user: parsed, isAuthenticated: true, isDemoMode: true, sessionChecked: true });
             return;
           }
         } catch {
@@ -100,12 +103,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     try {
       const user = await api.getMe();
       if (user && user.email) {
-        set({ user, isAuthenticated: true, isDemoMode: false });
+        set({ user, isAuthenticated: true, isDemoMode: false, sessionChecked: true });
         return;
       }
     } catch {}
 
     // Clean slate: unauthenticated state for new visitors
-    set({ user: null, isAuthenticated: false, isDemoMode: false });
+    set({ user: null, isAuthenticated: false, isDemoMode: false, sessionChecked: true });
   },
 }));

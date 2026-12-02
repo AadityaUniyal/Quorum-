@@ -2,12 +2,12 @@
 
 class IOSAudioEngine {
   private ctx: AudioContext | null = null;
-  private enabled: boolean = true;
+  // Off unless the user turns interface sounds on in Settings.
+  private enabled: boolean = false;
 
   constructor() {
     if (typeof window !== 'undefined') {
-      const stored = localStorage.getItem('quorum_sound_enabled');
-      this.enabled = stored !== null ? stored === 'true' : true;
+      this.enabled = localStorage.getItem('quorum_sound_enabled') === 'true';
     }
   }
 

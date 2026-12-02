@@ -8,9 +8,9 @@ import { BrandLogo } from '@/components/ui/BrandLogo';
 import { useAuthDialog } from './useAuthDialog';
 
 const LINKS = [
-  { href: '#how', label: 'How it works' },
-  { href: '#results', label: 'Results' },
-  { href: '#architecture', label: 'Architecture' },
+  { href: '/#how', label: 'How it works' },
+  { href: '/#results', label: 'Results' },
+  { href: '/#architecture', label: 'Architecture' },
   { href: '/pricing', label: 'Pricing' },
 ];
 
@@ -34,7 +34,7 @@ export function SiteNav() {
       )}
     >
       <a
-        href="#how"
+        href="#main-content"
         className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-3 focus:rounded-full focus:bg-white focus:px-4 focus:py-2 focus:text-sm focus:text-black"
       >
         Skip to content
