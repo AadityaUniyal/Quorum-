@@ -5,11 +5,13 @@ import { motion, useReducedMotion, useScroll, useTransform } from 'framer-motion
 import { ArrowDown } from 'lucide-react';
 import { InvoicePaper } from './InvoicePaper';
 import { useAuthDialog } from './useAuthDialog';
+import { useTryIt } from './TryIt';
 
 export function Hero() {
   const ref = useRef<HTMLElement>(null);
   const reduce = useReducedMotion();
   const show = useAuthDialog((s) => s.show);
+  const tryIt = useTryIt((s) => s.start);
   const { scrollYProgress } = useScroll({ target: ref, offset: ['start start', 'end start'] });
 
   // The page lies tilted back under the headline and stands up to face you as you scroll.
@@ -43,10 +45,17 @@ export function Hero() {
         <div className="mt-9 flex flex-col items-center justify-center gap-3 sm:flex-row">
           <button
             type="button"
-            onClick={() => show('signup')}
+            onClick={tryIt}
             className="inline-flex h-12 items-center rounded-full bg-[#0071e3] px-7 text-[15px] font-medium text-white transition-colors hover:bg-[#0077ed]"
           >
-            Verify an invoice
+            Try it now, no sign-up
+          </button>
+          <button
+            type="button"
+            onClick={() => show('signup')}
+            className="inline-flex h-12 items-center rounded-full border border-white/15 px-6 text-[15px] text-white transition-colors hover:bg-white/5"
+          >
+            Create an account
           </button>
           <a
             href="#how"

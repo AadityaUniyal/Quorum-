@@ -12,6 +12,8 @@ import { MobileNav } from './MobileNav';
 import { CommandPalette } from './CommandPalette';
 import { KeyboardShortcutsModal } from './KeyboardShortcutsModal';
 import { UploadDialog } from './UploadDialog';
+import { GuestBanner } from './GuestBanner';
+import { WakingNotice } from './WakingNotice';
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { refetchOnWindowFocus: false, retry: 1, staleTime: 5000 } },
@@ -68,6 +70,7 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
           <main id="main-content">{children}</main>
         </div>
         {mounted && <CommandPalette />}
+        <WakingNotice />
         {toaster}
       </QueryClientProvider>
     );
@@ -77,6 +80,7 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
     return (
       <div className="flex h-screen items-center justify-center bg-black" aria-busy="true">
         <Loader2 className="h-5 w-5 animate-spin text-zinc-600" aria-label="Loading workspace" />
+        <WakingNotice />
       </div>
     );
   }
@@ -86,6 +90,7 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
       <div className="flex h-screen overflow-hidden bg-black text-zinc-100">
         <Sidebar />
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          <GuestBanner />
           <Header />
           <main id="main-content" className="flex-1 overflow-auto pb-16 md:pb-0">
             {children}
@@ -96,6 +101,7 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
       <CommandPalette />
       <KeyboardShortcutsModal />
       <UploadDialog />
+      <WakingNotice />
       {toaster}
     </QueryClientProvider>
   );

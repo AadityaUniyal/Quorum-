@@ -6,6 +6,8 @@ import { Results } from './Results';
 import { Architecture } from './Architecture';
 import { Closing } from './Closing';
 import { AuthDialog } from './AuthDialog';
+import { TryIt } from './TryIt';
+import { Warmup } from './Warmup';
 
 /** Marketing page. Server component; each section that needs scroll or state is its own client island. */
 export function Landing() {
@@ -18,6 +20,8 @@ export function Landing() {
       <Architecture />
       <Closing />
       <AuthDialog />
+      <TryIt />
+      <Warmup />
     </div>
   );
 }

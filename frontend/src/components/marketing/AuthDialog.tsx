@@ -7,8 +7,8 @@ import { toast } from 'react-hot-toast';
 import { Eye, EyeOff, Loader2, X } from 'lucide-react';
 import clsx from 'clsx';
 import { useAuthStore } from '@/stores/auth';
-import { DEMO_MODE_ENABLED } from '@/lib/api';
 import { useAuthDialog } from './useAuthDialog';
+import { useTryIt } from './TryIt';
 
 const STRENGTH = ['Too weak', 'Weak', 'Fair', 'Strong', 'Very strong'];
 
@@ -59,7 +59,8 @@ function Field({
 export function AuthDialog() {
   const router = useRouter();
   const { open, mode, setOpen, setMode } = useAuthDialog();
-  const { login, register, loginAsDemoUser } = useAuthStore();
+  const { login, register } = useAuthStore();
+  const tryIt = useTryIt((s) => s.start);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -233,19 +234,16 @@ export function AuthDialog() {
             </button>
           </form>
 
-          {DEMO_MODE_ENABLED && (
-            <button
-              type="button"
-              onClick={() => {
-                loginAsDemoUser('ADMIN');
-                setOpen(false);
-                router.push('/dashboard');
-              }}
-              className="mt-3 h-11 w-full rounded-full border border-white/10 text-sm text-zinc-300 hover:bg-white/5"
-            >
-              Explore with sample data
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false);
+              tryIt();
+            }}
+            className="mt-3 h-11 w-full rounded-full border border-white/10 text-sm text-zinc-300 hover:bg-white/5"
+          >
+            Try it without an account
+          </button>
           <p className="mt-5 text-center text-xs text-zinc-500">
             Passwords are hashed with bcrypt. Sessions use httpOnly cookies with refresh-token rotation.
           </p>

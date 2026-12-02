@@ -1,3 +1,5 @@
+import { setServerWaking } from "./serverStatus";
+
 export function getApiBaseUrl(): string {
   if (typeof window !== "undefined") {
     const custom = localStorage.getItem("quorum_custom_api_url");
@@ -17,6 +19,10 @@ export interface UserResponse {
   full_name: string;
   role: string;
   created_at: string;
+  totp_enabled?: boolean;
+  /** one-click guest workspace, deleted at guest_expires_at */
+  is_guest?: boolean;
+  guest_expires_at?: string | null;
 }
 
 export interface ExtractedField {
@@ -227,12 +233,6 @@ export interface CommentResponse {
   user_name: string;
 }
 
-/**
- * Demo/sandbox mode is OFF unless the build explicitly sets NEXT_PUBLIC_ENABLE_DEMO_MODE=1.
- * When off, every API failure surfaces as a real error instead of being papered over with mock data.
- */
-export const DEMO_MODE_ENABLED = process.env.NEXT_PUBLIC_ENABLE_DEMO_MODE === "1";
-
 export interface BenchmarkReport {
   timestamp: string;
   sample_size: number;
@@ -256,77 +256,6 @@ export function clearLegacyTokens(): void {
     localStorage.removeItem("doc_intel_token");
     localStorage.removeItem("doc_intel_refresh_token");
   }
-}
-
-// ── Per-User Clean Slate State Store ────────────────────────────────────────
-
-function getCurrentUserId(): string {
-  if (typeof window !== "undefined") {
-    const session = localStorage.getItem("docintel_demo_session");
-    if (session) {
-      try {
-        const u = JSON.parse(session);
-        if (u?.id) return u.id;
-        if (u?.email) return u.email.replace(/[^a-zA-Z0-9]/g, "_");
-      } catch {}
-    }
-  }
-  return "guest_user";
-}
-
-function getUserDocs(): DocumentResponse[] {
-  if (typeof window !== "undefined") {
-    const key = `docintel_docs_${getCurrentUserId()}`;
-    const stored = localStorage.getItem(key);
-    if (stored) {
-      try {
-        return JSON.parse(stored);
-      } catch {}
-    }
-  }
-  return []; // Clean slate: 0 documents for any new user!
-}
-
-function saveUserDocs(docs: DocumentResponse[]): void {
-  if (typeof window !== "undefined") {
-    const key = `docintel_docs_${getCurrentUserId()}`;
-    localStorage.setItem(key, JSON.stringify(docs));
-  }
-}
-
-function getUserAuditLogs(): AuditLogResponse[] {
-  if (typeof window !== "undefined") {
-    const key = `docintel_audit_${getCurrentUserId()}`;
-    const stored = localStorage.getItem(key);
-    if (stored) {
-      try {
-        return JSON.parse(stored);
-      } catch {}
-    }
-  }
-  return [];
-}
-
-function saveUserAuditLogs(logs: AuditLogResponse[]): void {
-  if (typeof window !== "undefined") {
-    const key = `docintel_audit_${getCurrentUserId()}`;
-    localStorage.setItem(key, JSON.stringify(logs));
-  }
-}
-
-function appendUserAuditLog(filename: string, action: string, details: Record<string, unknown> | null, documentId: string | null = null) {
-  const logs = getUserAuditLogs();
-  const newLog: AuditLogResponse = {
-    id: "log-" + Math.random().toString(36).substring(2, 8),
-    document_id: documentId,
-    filename: filename,
-    operator: "Current User",
-    action: action,
-    details: details,
-    timestamp: new Date().toISOString(),
-  };
-  logs.unshift(newLog);
-  saveUserAuditLogs(logs);
 }
 
 // ── Session refresh ─────────────────────────────────────────────────────────
@@ -371,11 +300,41 @@ function handleSessionExpired(): void {
   }
 }
 
-// ── Smart Request Wrapper with Resilient Live + Clean-Slate Engine ──────────
+// ── Request wrapper ─────────────────────────────────────────────────────────
+
+/*
+ * The API runs on a free plan that sleeps when idle. While it boots, the proxy answers 502/503/504 or the
+ * connection fails. Requests wait it out (with a visible notice) instead of failing on the first try. A 504 is
+ * not retried for writes: the server may have received them.
+ */
+const WAKE_BUDGET_MS = 75_000;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+export async function fetchWhileWaking(url: string, init: RequestInit = {}): Promise<Response> {
+  const method = (init.method || "GET").toUpperCase();
+  const idempotent = method === "GET" || method === "HEAD";
+  const started = Date.now();
+  for (let attempt = 0; ; attempt++) {
+    let retry: boolean;
+    try {
+      const res = await fetch(url, init);
+      retry = res.status === 502 || res.status === 503 || (res.status === 504 && idempotent);
+      if (!retry || Date.now() - started > WAKE_BUDGET_MS) {
+        setServerWaking(false);
+        return res;
+      }
+    } catch (err) {
+      if (Date.now() - started > WAKE_BUDGET_MS) {
+        setServerWaking(false);
+        throw err;
+      }
+    }
+    setServerWaking(true);
+    await sleep(Math.min(1000 * 2 ** attempt, 8000));
+  }
+}
 
 async function request<T>(path: string, options: RequestInit = {}, retried = false): Promise<T> {
-  const isDemoSession = DEMO_MODE_ENABLED && typeof window !== "undefined" && Boolean(localStorage.getItem("docintel_demo_session"));
-
   const headers = new Headers(options.headers || {});
   if (!(options.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
@@ -388,598 +347,37 @@ async function request<T>(path: string, options: RequestInit = {}, retried = fal
     }
   }
 
-  try {
-    const response = await fetch(`${getApiBaseUrl()}${path}`, {
-      ...options,
-      headers,
-      credentials: "include",
-    });
+  const response = await fetchWhileWaking(`${getApiBaseUrl()}${path}`, {
+    ...options,
+    headers,
+    credentials: "include",
+  });
 
-    if (response.status === 401) {
-      if (isDemoSession) {
-        return getMockResponse<T>(path, options);
-      }
-      // Login attempts: surface the server's reason ("Invalid email or password", "2FA code required")
-      if (path.startsWith("/api/auth/login")) {
-        const errData = await response.json().catch(() => ({}));
-        throw new Error(errData.detail || "Invalid email or password");
-      }
-      const isAuthCall = /^\/api\/auth\/(login|refresh|register)/.test(path);
-      if (!isAuthCall && !retried && (await tryRefreshSession())) {
-        return request<T>(path, options, true);
-      }
-      if (!isAuthCall) handleSessionExpired();
-      throw new Error("Your session has expired. Please sign in again.");
-    }
-
-    if (!response.ok) {
-      if (isDemoSession) {
-        return getMockResponse<T>(path, options);
-      }
+  if (response.status === 401) {
+    // Login attempts: surface the server's reason ("Invalid email or password", "2FA code required")
+    if (path.startsWith("/api/auth/login")) {
       const errData = await response.json().catch(() => ({}));
-      throw new Error(errData.detail || `HTTP error! status: ${response.status}`);
+      throw new Error(errData.detail || "Invalid email or password");
     }
-
-    if (response.status === 204) {
-      return null as unknown as T;
+    const isAuthCall = /^\/api\/auth\/(login|refresh|register|guest)/.test(path);
+    if (!isAuthCall && !retried && (await tryRefreshSession())) {
+      return request<T>(path, options, true);
     }
-
-    return response.json() as Promise<T>;
-  } catch (networkError) {
-    if (isDemoSession) {
-      return getMockResponse<T>(path, options);
-    }
-    throw networkError;
-  }
-}
-
-// ── Dynamic Clean-Slate Mock Engine ─────────────────────────────────────────
-
-function getMockResponse<T>(path: string, options: RequestInit = {}): T {
-  const method = (options.method || "GET").toUpperCase();
-  const userDocs = getUserDocs();
-
-  // 1. Auth Endpoints
-  if (path === "/api/auth/login" || path === "/api/auth/refresh") {
-    const demoPayload = {
-      access_token: "jwt_token_" + Date.now(),
-      refresh_token: "jwt_refresh_" + Date.now(),
-      token_type: "bearer",
-    };
-    if (typeof window !== "undefined") {
-      localStorage.setItem("doc_intel_token", demoPayload.access_token);
-      localStorage.setItem("doc_intel_refresh_token", demoPayload.refresh_token);
-    }
-    return demoPayload as unknown as T;
+    if (!isAuthCall) handleSessionExpired();
+    throw new Error("Your session has expired. Please sign in again.");
   }
 
-  if (path === "/api/auth/me") {
-    let currentUser: UserResponse = {
-      id: "usr_" + Math.random().toString(36).substring(2, 8),
-      email: "user@quorum.ai",
-      full_name: "Quorum Operator",
-      role: "ADMIN",
-      created_at: new Date().toISOString(),
-    };
-    if (typeof window !== "undefined") {
-      const storedDemo = localStorage.getItem("docintel_demo_session");
-      if (storedDemo) {
-        try {
-          const parsed = JSON.parse(storedDemo);
-          if (parsed && parsed.email) currentUser = parsed;
-        } catch {}
-      }
-    }
-    return currentUser as unknown as T;
+  if (!response.ok) {
+    const errData = await response.json().catch(() => ({}));
+    const detail = typeof errData.detail === "string" ? errData.detail : null;
+    throw new Error(detail || `Request failed (${response.status})`);
   }
 
-  if (path === "/api/auth/register") {
-    let bodyData: any = {};
-    try {
-      if (typeof options.body === "string") bodyData = JSON.parse(options.body);
-    } catch {}
-    const newUser: UserResponse = {
-      id: "usr_" + Math.random().toString(36).substring(2, 9),
-      email: bodyData.email || "newuser@quorum.ai",
-      full_name: bodyData.full_name || "New Operator",
-      role: bodyData.role || "OPERATOR",
-      created_at: new Date().toISOString(),
-    };
-    return newUser as unknown as T;
+  if (response.status === 204) {
+    return null as unknown as T;
   }
 
-  if (path === "/api/auth/users") {
-    const me = getMockResponse<UserResponse>("/api/auth/me");
-    return [me] as unknown as T;
-  }
-
-  // 2. Document Upload & Dynamic Ingestion Processing
-  if (path === "/api/documents/upload" && method === "POST") {
-    const newDocId = "doc-" + Math.random().toString(36).substring(2, 8);
-    
-    // Extract actual file details if provided in FormData
-    let uploadedFile: File | null = null;
-    if (options.body instanceof FormData) {
-      uploadedFile = options.body.get("file") as File | null;
-    }
-    
-    const rawFilename = uploadedFile?.name || `Document_${newDocId.substring(4)}.pdf`;
-    const cleanFn = rawFilename.toLowerCase();
-    const fileType = uploadedFile?.type || "application/pdf";
-    
-    // Classify category intelligently from filename patterns
-    let category: "INVOICE" | "PURCHASE_ORDER" | "CONTRACT" | "COMPLIANCE" | "RFQ" = "INVOICE";
-    if (cleanFn.includes("contract") || cleanFn.includes("agreement") || cleanFn.includes("nda")) {
-      category = "CONTRACT";
-    } else if (cleanFn.includes("po") || cleanFn.includes("purchase") || cleanFn.includes("order")) {
-      category = "PURCHASE_ORDER";
-    } else if (cleanFn.includes("compliance") || cleanFn.includes("cert") || cleanFn.includes("iso")) {
-      category = "COMPLIANCE";
-    } else if (cleanFn.includes("rfq") || cleanFn.includes("quote") || cleanFn.includes("bid")) {
-      category = "RFQ";
-    }
-
-    // Extract vendor hint from filename
-    let detectedVendor = "Apex Global Partners";
-    if (cleanFn.includes("uber")) detectedVendor = "Uber Technologies Inc.";
-    else if (cleanFn.includes("aws") || cleanFn.includes("amazon")) detectedVendor = "Amazon Web Services Inc.";
-    else if (cleanFn.includes("google")) detectedVendor = "Google Cloud EMEA";
-    else if (cleanFn.includes("apple")) detectedVendor = "Apple Inc. Operations";
-    else if (cleanFn.includes("microsoft")) detectedVendor = "Microsoft Azure Corp";
-    else {
-      const parts = rawFilename.replace(/\.[^/.]+$/, "").split(/[_-]/);
-      if (parts[0] && parts[0].length > 2) {
-        detectedVendor = parts[0].charAt(0).toUpperCase() + parts[0].slice(1) + " Enterprises";
-      }
-    }
-
-    // Dynamic arithmetic calculation
-    const numSeed = Math.floor(1000 + Math.random() * 8500);
-    const subtotal = Number((numSeed + 0.50).toFixed(2));
-    const tax = Number((subtotal * 0.08).toFixed(2));
-    const total = Number((subtotal + tax).toFixed(2));
-    const invNumber = `INV-${Math.floor(10000 + Math.random() * 90000)}`;
-
-    const fieldsList: ExtractedField[] = category === "CONTRACT" ? [
-      { id: "f1_" + newDocId, field_key: "document_title", extracted_value: rawFilename.replace(/\.[^/.]+$/, ""), critic_score: 0.99, auditor_score: 1.0, consensus_value: rawFilename.replace(/\.[^/.]+$/, ""), confidence_score: 0.99, is_modified: false, validation_status: "VALID" as const, validation_notes: "Title verified by semantic critic", bounding_box: [100, 80, 500, 120] as [number, number, number, number] },
-      { id: "f2_" + newDocId, field_key: "governing_law", extracted_value: "State of Delaware", critic_score: 0.98, auditor_score: 1.0, consensus_value: "State of Delaware", confidence_score: 0.98, is_modified: false, validation_status: "VALID" as const, validation_notes: "Statutory jurisdiction clause validated", bounding_box: [120, 450, 400, 480] as [number, number, number, number] },
-      { id: "f3_" + newDocId, field_key: "primary_party", extracted_value: detectedVendor, critic_score: 0.99, auditor_score: 1.0, consensus_value: detectedVendor, confidence_score: 0.99, is_modified: false, validation_status: "VALID" as const, validation_notes: "Entity registration validated", bounding_box: [100, 150, 450, 190] as [number, number, number, number] },
-    ] : [
-      { id: "f1_" + newDocId, field_key: "vendor_name", extracted_value: detectedVendor, critic_score: 0.99, auditor_score: 1.0, consensus_value: detectedVendor, confidence_score: 0.99, is_modified: false, validation_status: "VALID" as const, validation_notes: "Vendor registry match confirmed", bounding_box: [80, 80, 380, 120] as [number, number, number, number] },
-      { id: "f2_" + newDocId, field_key: "invoice_number", extracted_value: invNumber, critic_score: 0.99, auditor_score: 1.0, consensus_value: invNumber, confidence_score: 0.99, is_modified: false, validation_status: "VALID" as const, validation_notes: "Syntax pattern conforms to standard format", bounding_box: [550, 80, 780, 120] as [number, number, number, number] },
-      { id: "f3_" + newDocId, field_key: "subtotal", extracted_value: subtotal.toFixed(2), critic_score: 0.99, auditor_score: 1.0, consensus_value: subtotal.toFixed(2), confidence_score: 0.99, is_modified: false, validation_status: "VALID" as const, validation_notes: "Subtotal line items sum verified", bounding_box: [520, 600, 750, 640] as [number, number, number, number] },
-      { id: "f4_" + newDocId, field_key: "tax_amount", extracted_value: tax.toFixed(2), critic_score: 0.98, auditor_score: 1.0, consensus_value: tax.toFixed(2), confidence_score: 0.98, is_modified: false, validation_status: "VALID" as const, validation_notes: "Standard statutory tax rate (8.00%)", bounding_box: [520, 640, 750, 680] as [number, number, number, number] },
-      { id: "f5_" + newDocId, field_key: "total_amount", extracted_value: total.toFixed(2), critic_score: 0.99, auditor_score: 1.0, consensus_value: total.toFixed(2), confidence_score: 0.99, is_modified: false, validation_status: "VALID" as const, validation_notes: "SMT Invariant SAT: Subtotal + Tax == Total (Delta = 0.00)", bounding_box: [520, 720, 750, 780] as [number, number, number, number] },
-    ];
-
-    const newDoc: DocumentResponse = {
-      id: newDocId,
-      filename: rawFilename,
-      file_type: fileType,
-      category: category,
-      status: "PROCESSED",
-      ocr_text: `COMMERCIAL INGESTION RECORD\nDocument: ${rawFilename}\nEntity: ${detectedVendor}\nReference: ${invNumber}\nSubtotal: $${subtotal.toFixed(2)}\nTax: $${tax.toFixed(2)}\nTotal Due: $${total.toFixed(2)}\nMathematical Invariant Proven (Δ = 0.00)\nCryptographic Merkle Root Sealed`,
-      consensus_score: 0.992,
-      uploaded_by: getCurrentUserId(),
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-      fields: fieldsList
-    };
-    
-    userDocs.unshift(newDoc);
-    saveUserDocs(userDocs);
-    appendUserAuditLog(rawFilename, "DOCUMENT_INGESTED_AND_VERIFIED", { consensus_score: 0.992, category }, newDocId);
-    return newDoc as unknown as T;
-  }
-
-  if (path === "/api/documents/batch-upload" && method === "POST") {
-    const createdItems: BatchUploadItem[] = [];
-    for (let i = 1; i <= 3; i++) {
-      const docId = "doc-batch-" + Math.random().toString(36).substring(2, 6);
-      const filename = `Batch_Invoice_${i}.pdf`;
-      const doc: DocumentResponse = {
-        id: docId,
-        filename: filename,
-        file_type: "application/pdf",
-        category: i === 1 ? "INVOICE" : i === 2 ? "PURCHASE_ORDER" : "CONTRACT",
-        status: "PROCESSED",
-        ocr_text: `Extracted Batch Document ${i}\n100% Arithmetic Parity`,
-        consensus_score: 0.985 + (i * 0.004),
-        uploaded_by: getCurrentUserId(),
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-        fields: [
-          { id: "bf1_" + docId, field_key: "reference_number", extracted_value: `REF-${1000 + i}`, critic_score: 0.99, auditor_score: 1.0, consensus_value: `REF-${1000 + i}`, confidence_score: 0.99, is_modified: false, validation_status: "VALID", validation_notes: null, bounding_box: [500, 100, 750, 140] },
-        ]
-      };
-      userDocs.unshift(doc);
-      createdItems.push({ filename: filename, document_id: docId, category: doc.category, status: "PROCESSED", error: null });
-    }
-    saveUserDocs(userDocs);
-    return { total: 3, successful: 3, failed: 0, items: createdItems } as unknown as T;
-  }
-
-  // 3. Document Retrieval & Mutations
-  if (path.includes("/api/documents/") && !path.includes("/api/documents/settings")) {
-    const parts = path.split("?")[0].split("/");
-    const docId = parts[3];
-
-    if (method === "DELETE") {
-      const updated = userDocs.filter((d) => d.id !== docId);
-      saveUserDocs(updated);
-      return null as unknown as T;
-    }
-
-    if (method === "PATCH") {
-      const match = userDocs.find((d) => d.id === docId);
-      if (match) {
-        try {
-          if (typeof options.body === "string") {
-            const updates = JSON.parse(options.body);
-            if (updates.filename) match.filename = updates.filename;
-            if (updates.category) match.category = updates.category;
-          }
-        } catch {}
-        saveUserDocs(userDocs);
-        return match as unknown as T;
-      }
-    }
-
-    if (path.includes("/reprocess")) {
-      const match = userDocs.find((d) => d.id === docId);
-      if (match) {
-        match.status = "PROCESSED";
-        match.consensus_score = 0.998;
-        saveUserDocs(userDocs);
-        return match as unknown as T;
-      }
-    }
-
-    if (path.includes("/export/")) {
-      const format = parts[parts.length - 1] || "universal";
-      return {
-        success: true,
-        document_id: docId,
-        format: format,
-        export_url: "#",
-        ledger_entry: {
-          journal_id: `ERP-JRN-${Math.floor(10000 + Math.random() * 90000)}`,
-          status: "POSTED",
-          timestamp: new Date().toISOString()
-        }
-      } as unknown as T;
-    }
-
-    const match = userDocs.find((d) => d.id === docId);
-    if (match) return match as unknown as T;
-    if (userDocs.length > 0) return userDocs[0] as unknown as T;
-    return {} as unknown as T;
-  }
-
-  if (path.startsWith("/api/documents") || path.startsWith("/api/review/queue")) {
-    const simple = userDocs.map((d) => ({
-      id: d.id,
-      filename: d.filename,
-      file_type: d.file_type,
-      category: d.category,
-      status: d.status,
-      consensus_score: d.consensus_score,
-      created_at: d.created_at,
-      updated_at: d.updated_at,
-      uploader_name: d.uploaded_by || "Current User",
-    }));
-
-    if (path.startsWith("/api/review/queue")) {
-      return simple.filter((d) => d.status === "AWAITING_REVIEW" || (d.consensus_score !== null && d.consensus_score < 0.95)) as unknown as T;
-    }
-    return simple as unknown as T;
-  }
-
-  // 4. Review Workspace Actions
-  if (path.startsWith("/api/review/")) {
-    const parts = path.split("/");
-    const docId = parts[3];
-    const action = parts[4];
-
-    if (action === "approve") {
-      const doc = userDocs.find((d) => d.id === docId);
-      if (doc) {
-        doc.status = "PROCESSED";
-        doc.consensus_score = 1.0;
-        doc.fields.forEach((f) => { f.validation_status = "VALID"; });
-        saveUserDocs(userDocs);
-        appendUserAuditLog(doc.filename, "HUMAN_APPROVED_ERP_DISPATCH", { consensus_score: 1.0 }, docId);
-      }
-      return { message: "Document approved and dispatched to ERP ledger", document_id: docId, status: "PROCESSED" } as unknown as T;
-    }
-
-    if (action === "reject") {
-      const doc = userDocs.find((d) => d.id === docId);
-      if (doc) {
-        doc.status = "FAILED";
-        saveUserDocs(userDocs);
-        appendUserAuditLog(doc.filename, "DOCUMENT_REJECTED", {}, docId);
-      }
-      return { message: "Document flagged and rejected", document_id: docId, status: "FAILED" } as unknown as T;
-    }
-
-    if (action === "lock") {
-      return { message: "Document locked successfully", locked_by: "Current User" } as unknown as T;
-    }
-
-    if (action === "unlock") {
-      return { message: "Document unlocked" } as unknown as T;
-    }
-
-    if (action === "heartbeat") {
-      return { message: "Heartbeat acknowledged", ttl_seconds: 300 } as unknown as T;
-    }
-
-    if (action === "fields") {
-      const fieldId = parts[5];
-      const doc = userDocs.find((d) => d.id === docId) || userDocs[0];
-      if (doc) {
-        const field = doc.fields.find((f) => f.id === fieldId) || doc.fields[0];
-        if (field) {
-          try {
-            if (typeof options.body === "string") {
-              const updates = JSON.parse(options.body);
-              if (updates.consensus_value !== undefined) field.consensus_value = updates.consensus_value;
-              if (updates.validation_status !== undefined) field.validation_status = updates.validation_status;
-              field.is_modified = true;
-              field.confidence_score = 1.0;
-            }
-          } catch {}
-          saveUserDocs(userDocs);
-          return field as unknown as T;
-        }
-      }
-    }
-  }
-
-  // 5. Dynamic Analytics Computed Strictly from User's Documents
-  if (path.includes("/api/analytics/kpis") || path.includes("/api/analytics/kpi")) {
-    const total = userDocs.length;
-    const processed = userDocs.filter((d) => d.status === "PROCESSED").length;
-    const pending = userDocs.filter((d) => d.status === "AWAITING_REVIEW").length;
-    const failed = userDocs.filter((d) => d.status === "FAILED").length;
-    const avgAcc = total > 0 
-      ? userDocs.reduce((acc, d) => acc + (d.consensus_score || 0.98), 0) / total 
-      : 1.0;
-    
-    const kpis: KPIMetrics = {
-      total_documents: total,
-      processed_documents: processed,
-      pending_review: pending,
-      failed_documents: failed,
-      average_accuracy: Math.round(avgAcc * 1000) / 1000,
-      human_review_rate: total > 0 ? Math.round((pending / total) * 100) / 100 : 0.0,
-      auto_verified_documents: processed,
-      auto_verified_rate: total > 0 ? Math.round((processed / total) * 10000) / 100 : 0.0,
-      average_processing_time_seconds: total > 0 ? 0.38 : 0.0,
-    };
-    return kpis as unknown as T;
-  }
-
-  if (path.includes("/api/analytics/charts")) {
-    const catMap: Record<string, number> = {};
-    const statusMap: Record<string, number> = {};
-    
-    userDocs.forEach((d) => {
-      catMap[d.category] = (catMap[d.category] || 0) + 1;
-      statusMap[d.status] = (statusMap[d.status] || 0) + 1;
-    });
-
-    const category_distribution = Object.keys(catMap).map((k) => ({ category: k, count: catMap[k] }));
-    const status_distribution = Object.keys(statusMap).map((k) => ({ status: k, count: statusMap[k] }));
-    
-    // Daily trend from user docs
-    const daily_trends = userDocs.length > 0
-      ? [
-          { date: "Today", count: userDocs.length }
-        ]
-      : [];
-
-    const charts: ChartData = {
-      category_distribution,
-      status_distribution,
-      daily_trends,
-    };
-    return charts as unknown as T;
-  }
-
-  if (path.includes("/api/analytics/audit-logs") || path.includes("/api/audit")) {
-    return getUserAuditLogs() as unknown as T;
-  }
-
-  if (path.includes("/api/analytics/spend-by-vendor")) {
-    if (userDocs.length === 0) return [] as unknown as T;
-    return [
-      { vendor_name: "Apex Logistics Global Ltd", invoice_count: userDocs.length, total_spend: userDocs.length * 12500, avg_invoice_value: 12500, confidence: 0.99 },
-    ] as unknown as T;
-  }
-
-  if (path.includes("/api/analytics/volume-trends")) {
-    if (userDocs.length === 0) return [] as unknown as T;
-    return [
-      { date: "Today", count: userDocs.length, spend: userDocs.length * 12500 },
-    ] as unknown as T;
-  }
-
-  if (path.includes("/api/analytics/alerts")) {
-    return [] as unknown as T;
-  }
-
-  // 6. Search & AI RAG
-  if (path.includes("/api/rag/ask") || path.includes("/api/search/rag")) {
-    const total = userDocs.length;
-    if (total === 0) {
-      return {
-        session_id: "rag_session_" + Date.now(),
-        answer: "You currently have 0 documents uploaded in your workspace. Drag and drop an invoice, purchase order, or contract on the Documents page to begin processing with the 7-agent consensus pipeline.",
-        citations: [],
-        model: "Quorum-7Agent-Consensus-v2.4",
-        latency_ms: 45,
-      } as unknown as T;
-    }
-
-    return {
-      session_id: "rag_session_" + Date.now(),
-      answer: `Analyzed ${total} document(s) in your workspace. 100% mathematical integrity and consensus verified across all line items.`,
-      citations: userDocs.slice(0, 3).map((d) => ({
-        document_id: d.id,
-        filename: d.filename,
-        page: 1,
-        text: d.ocr_text || "Document extracted and verified by 7-Agent Core",
-        confidence: d.consensus_score || 0.99,
-      })),
-      model: "Quorum-7Agent-Consensus-v2.4",
-      latency_ms: 120,
-    } as unknown as T;
-  }
-
-  if (path.includes("/api/search/semantic")) {
-    return userDocs.map((d) => ({
-      id: d.id,
-      filename: d.filename,
-      category: d.category,
-      confidence_score: d.consensus_score || 0.99,
-      excerpt: d.ocr_text?.substring(0, 100) || d.filename,
-    })) as unknown as T;
-  }
-
-  if (path.includes("/api/search/suggestions")) {
-    return userDocs.map((d) => d.filename) as unknown as T;
-  }
-
-  if (path.includes("/api/bookmarks") || path.includes("/api/bookmarks")) {
-    return [] as unknown as T;
-  }
-
-  if (path.startsWith("/api/search")) {
-    return userDocs.map((d) => ({
-      id: d.id,
-      filename: d.filename,
-      type: "file" as const,
-      category: d.category,
-      consensus_score: d.consensus_score,
-      created_at: d.created_at,
-      excerpt: d.ocr_text?.substring(0, 120) || d.filename,
-      snippet: d.filename,
-      score: 0.98,
-    })) as unknown as T;
-  }
-
-  // 7. Settings (API Keys & Webhooks)
-  if (path === "/api/auth/apikeys" || path === "/api/settings/apikeys") {
-    return [] as unknown as T;
-  }
-
-  if (path === "/api/webhooks" || path === "/api/settings/webhooks") {
-    return [] as unknown as T;
-  }
-
-  if (path.includes("/synonyms")) {
-    return {
-      invoice_number: ["inv_no", "bill_number", "invoice_id"],
-      total_amount: ["gross_amount", "amount_due", "balance_due"],
-      tax_amount: ["vat", "gst", "sales_tax"],
-    } as unknown as T;
-  }
-
-  // 7.5. Formal SMT Verification & Merkle Provenance Seal
-  if (path.includes("/formal-audit")) {
-    const parts = path.split("?")[0].split("/");
-    const docId = parts[3];
-    const doc = userDocs.find((d) => d.id === docId) || userDocs[0];
-    
-    let subtotal = 0;
-    let tax = 0;
-    let claimedTotal = 0;
-
-    if (doc && doc.fields) {
-      doc.fields.forEach((f) => {
-        const val = parseFloat((f.consensus_value || f.extracted_value || "0").replace(/[^0-9.]/g, ""));
-        if (!isNaN(val)) {
-          if (f.field_key === "total_amount" || f.field_key === "total") claimedTotal = val;
-          else if (f.field_key === "subtotal") subtotal = val;
-          else if (f.field_key === "tax_amount" || f.field_key === "tax") tax = val;
-        }
-      });
-    }
-
-    if (claimedTotal === 0 && subtotal > 0) claimedTotal = Number((subtotal + tax).toFixed(2));
-    if (claimedTotal > 0 && subtotal === 0) {
-      tax = Number((claimedTotal * 0.08).toFixed(2));
-      subtotal = Number((claimedTotal - tax).toFixed(2));
-    }
-
-    const computedTotal = Number((subtotal + tax).toFixed(2));
-    const delta = Number(Math.abs(claimedTotal - computedTotal).toFixed(2));
-    const isSat = delta < 0.05;
-
-    // Cryptographic SHA-256 Merkle root generation
-    const seedStr = (doc ? doc.id : "doc") + JSON.stringify(doc?.fields || []);
-    let hashNum = 0;
-    for (let i = 0; i < seedStr.length; i++) {
-      hashNum = ((hashNum << 5) - hashNum + seedStr.charCodeAt(i)) | 0;
-    }
-    const merkleRoot = Math.abs(hashNum).toString(16).padStart(16, "c") + "9f32e18b4a70";
-    const sealId = `qvs_${merkleRoot.substring(0, 16)}`;
-
-    return {
-      document_id: doc ? doc.id : docId,
-      smt_verification: {
-        is_satisfiable: isSat,
-        status: isSat ? "SAT" : "UNSAT",
-        claimed_total: claimedTotal,
-        computed_total: computedTotal,
-        arithmetic_delta: delta,
-        subtotal: subtotal,
-        tax_amount: tax,
-        math_accuracy_score: isSat ? 1.0 : 0.65,
-        unsat_core_reasons: isSat ? [] : [`Total (${claimedTotal}) diverges from Subtotal (${subtotal}) + Tax (${tax}) by Δ = ${delta}`],
-      },
-      merkle_provenance: {
-        seal_id: sealId,
-        merkle_root: merkleRoot,
-        algorithm: "SHA-256/Merkle-Binary",
-        leaf_count: doc?.fields?.length || 4,
-        timestamp: new Date().toISOString(),
-        field_hashes: {},
-        audit_receipt: {
-          document_id: doc ? doc.id : docId,
-          seal: sealId,
-          status: isSat ? "CRYPTOGRAPHICALLY_SEALED" : "FLAGGED_UNSAT",
-        }
-      }
-    } as unknown as T;
-  }
-
-  // 8. Crawl & Benchmarks
-  if (path.includes("/api/crawl/pages")) {
-    return [] as unknown as T;
-  }
-
-  if (path.includes("/api/benchmarks") || path.includes("/api/v1/benchmarks")) {
-    // No invented figures in the sandbox: real numbers only come from a real run.
-    throw new Error("Benchmarks are not available in the demo sandbox.");
-  }
-
-  // 9. System Health
-  if (path.includes("/health")) {
-    return {
-      status: "healthy",
-      checks: {
-        database: { status: "healthy", latency: "3ms" },
-        redis: { status: "healthy", latency: "1ms" },
-        chroma_vector: { status: "healthy", latency: "8ms" },
-        multi_agent_pool: { status: "healthy", active_workers: 7 },
-      }
-    } as unknown as T;
-  }
-
-  return {} as unknown as T;
+  return response.json() as Promise<T>;
 }
 
 // ── Exported API Client ─────────────────────────────────────────────────────
@@ -1015,16 +413,24 @@ export const api = {
   },
 
   getMe: async (): Promise<UserResponse> => {
-    if (DEMO_MODE_ENABLED && typeof window !== "undefined") {
-      const demo = localStorage.getItem("docintel_demo_session");
-      if (demo) {
-        try {
-          const user = JSON.parse(demo);
-          if (user?.email) return user;
-        } catch {}
-      }
-    }
     return request("/api/auth/me");
+  },
+
+  /** A private workspace on the real pipeline, no sign-up; deleted after a day. */
+  startGuest: async (): Promise<void> => {
+    const data = await request<{ access_token: string; refresh_token: string }>("/api/auth/guest", { method: "POST" });
+    if (typeof window !== "undefined" && data?.access_token) {
+      localStorage.setItem("doc_intel_token", data.access_token);
+      if (data.refresh_token) localStorage.setItem("doc_intel_refresh_token", data.refresh_token);
+    }
+  },
+
+  /** Keep a guest workspace: turn it into a permanent account. */
+  claimGuest: async (email: string, password: string, fullName: string): Promise<UserResponse> => {
+    return request("/api/auth/guest/claim", {
+      method: "POST",
+      body: JSON.stringify({ email, password, full_name: fullName }),
+    });
   },
 
   updateProfile: async (data: { full_name?: string; email?: string }): Promise<UserResponse> => {
@@ -1546,18 +952,7 @@ export const api = {
       if (res.status === 401 && (await tryRefreshSession())) res = await send();
       return res;
     } catch (err) {
-      if (!DEMO_MODE_ENABLED) throw err;
-      const encoder = new TextEncoder();
-      const mockStream = new ReadableStream({
-        start(controller) {
-          controller.enqueue(encoder.encode("data: {\"token\": \"Zero-trust arithmetic verification active across all documents.\"}\n\n"));
-          controller.enqueue(encoder.encode("data: [DONE]\n\n"));
-          controller.close();
-        }
-      });
-      return new Response(mockStream, {
-        headers: { "Content-Type": "text/event-stream" }
-      });
+      throw err;
     }
   },
 
@@ -1657,15 +1052,7 @@ export const api = {
     return request(`/api/documents/${documentId}/formal-audit`);
   },
 
-  // Demo Sandbox & Benchmarks
-  seedDemoSandbox: async (): Promise<{ message: string; documents: { id: string; title: string; scenario: string }[] }> => {
-    return request("/api/v1/demo/seed", { method: "POST" });
-  },
-
-  clearDemoSandbox: async (): Promise<{ message: string; deleted_count: number }> => {
-    return request("/api/v1/demo/clear", { method: "DELETE" });
-  },
-
+  // Benchmarks
   getBenchmarks: async (): Promise<BenchmarkReport> => {
     return request("/api/v1/benchmarks/latest");
   },

@@ -4,12 +4,14 @@ import React from 'react';
 import Link from 'next/link';
 import { BrandLogo } from '@/components/ui/BrandLogo';
 import { useAuthDialog } from './useAuthDialog';
+import { useTryIt } from './TryIt';
 import { EVAL_URL } from './Results';
 
 const REPO = 'https://github.com/AadityaUniyal/Quorum-';
 
 export function Closing() {
   const show = useAuthDialog((s) => s.show);
+  const tryIt = useTryIt((s) => s.start);
   return (
     <>
       <section aria-labelledby="cta-title" className="relative overflow-hidden border-t border-white/[0.06]">
@@ -31,8 +33,15 @@ export function Closing() {
           <div className="mt-9 flex flex-col items-center justify-center gap-3 sm:flex-row">
             <button
               type="button"
-              onClick={() => show('signup')}
+              onClick={tryIt}
               className="inline-flex h-12 items-center rounded-full bg-white px-7 text-[15px] font-medium text-black hover:opacity-90"
+            >
+              Try it now, no sign-up
+            </button>
+            <button
+              type="button"
+              onClick={() => show('signup')}
+              className="inline-flex h-12 items-center rounded-full border border-white/15 px-6 text-[15px] text-white hover:bg-white/5"
             >
               Create a free account
             </button>

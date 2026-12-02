@@ -24,12 +24,17 @@ export default function SettingsPage() {
 
   const isAdmin = user.role === 'ADMIN';
   const canEditSynonyms = isAdmin || user.role === 'OPERATOR';
+  const full = !user.is_guest; // guest workspaces are temporary: no credentials, 2FA or keys
 
   const nav = [
     { id: 'profile', label: 'Profile' },
-    { id: 'password', label: 'Password' },
-    { id: 'two-factor', label: 'Two-factor' },
-    { id: 'api-keys', label: 'API keys' },
+    ...(full
+      ? [
+          { id: 'password', label: 'Password' },
+          { id: 'two-factor', label: 'Two-factor' },
+          { id: 'api-keys', label: 'API keys' },
+        ]
+      : []),
     ...(isAdmin ? [{ id: 'webhooks', label: 'Webhooks' }] : []),
     { id: 'synonyms', label: 'Search synonyms' },
     { id: 'preferences', label: 'Preferences' },
@@ -54,10 +59,17 @@ export default function SettingsPage() {
       </nav>
 
       <div className="min-w-0 max-w-3xl space-y-10">
-        <ProfileSection key={user.id} user={user} />
-        <PasswordSection />
-        <TwoFactorSection />
-        <ApiKeysSection />
+        {full ? (
+          <ProfileSection key={user.id} user={user} />
+        ) : (
+          <p className="rounded-xl border border-white/[0.08] bg-white/[0.02] p-4 text-[13px] leading-relaxed text-zinc-400">
+            This is a guest workspace. Create an account from the banner at the top to set a password, two-factor
+            authentication and API keys, and to keep your documents.
+          </p>
+        )}
+        {full && <PasswordSection />}
+        {full && <TwoFactorSection />}
+        {full && <ApiKeysSection />}
         {isAdmin && <WebhooksSection />}
         <SynonymsSection canEdit={canEditSynonyms} />
         <PreferencesSection />

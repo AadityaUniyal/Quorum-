@@ -7,7 +7,6 @@ import { clsx } from 'clsx';
 import { Bell, Inbox, Search } from 'lucide-react';
 import * as Popover from '@radix-ui/react-popover';
 import { api } from '@/lib/api';
-import { useAuthStore } from '@/stores/auth';
 import { useUIStore } from '@/stores/ui';
 import { navFor } from './nav';
 import { ago } from '@/lib/time';
@@ -23,14 +22,13 @@ interface Notice {
 export const Header: React.FC = () => {
   const pathname = usePathname();
   const queryClient = useQueryClient();
-  const { isDemoMode } = useAuthStore();
   const { setCommandPaletteOpen } = useUIStore();
   const [open, setOpen] = useState(false);
   const current = navFor(pathname);
 
   const { data: notices = [] } = useQuery<Notice[]>({
     queryKey: ['notifications'],
-    queryFn: async () => (isDemoMode ? [] : ((await api.getNotifications().catch(() => [])) as Notice[])),
+    queryFn: async () => (await api.getNotifications().catch(() => [])) as Notice[],
     refetchInterval: 30000,
     staleTime: 10000,
   });
