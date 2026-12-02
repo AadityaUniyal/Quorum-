@@ -151,8 +151,9 @@ def _resolve_db_url(url: str) -> tuple[str, dict]:
         if m:
             connect_args["sslmode"] = m.group(1)
     else:
-        # Internal hostnames without dots (e.g. Render private cluster) do not support SSL
-        if host and "." not in host:
+        # Loopback (a local or CI Postgres) and internal hostnames without dots (e.g. Render private cluster)
+        # do not use SSL; anything else on the network must.
+        if host in ("localhost", "127.0.0.1", "::1") or (host and "." not in host):
             connect_args["sslmode"] = "disable"
         else:
             connect_args["sslmode"] = "require"

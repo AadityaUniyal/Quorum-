@@ -1,0 +1,38 @@
+name: Live
+
+# The public demo runs on free hosting that sleeps when idle. Keep it awake during the day so a visitor's first click
+# is fast, and check once a day that the deployed site still works end to end, the way a visitor would use it.
+on:
+  schedule:
+    - cron: '*/10 * * * *'   # keep-warm ping
+    - cron: '23 6 * * *'     # daily end-to-end check
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  SITE_URL: ${{ vars.SITE_URL || 'https://quorum-os.vercel.app' }}
+  API_URL: ${{ vars.API_URL || 'https://quorum-backend-dvwv.onrender.com' }}
+
+jobs:
+  keep-warm:
+    if: github.event.schedule == '*/10 * * * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Ping the API
+        run: curl -fsS --retry 6 --retry-delay 10 --retry-all-errors --max-time 60 "$API_URL/health/live"
+
+  smoke:
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '23 6 * * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install requests
+      - name: One-click demo works on the live site
+        run: python scripts/smoke_live.py "$SITE_URL" --guest

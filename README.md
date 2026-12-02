@@ -1,11 +1,16 @@
 # Quorum
 
+[![CI](https://github.com/AadityaUniyal/Quorum-/actions/workflows/ci.yml/badge.svg)](https://github.com/AadityaUniyal/Quorum-/actions/workflows/ci.yml)
+[![Live](https://github.com/AadityaUniyal/Quorum-/actions/workflows/live.yml/badge.svg)](https://github.com/AadityaUniyal/Quorum-/actions/workflows/live.yml)
+
 **Invoice and document verification that refuses to guess.** Quorum reads a PDF or image, extracts the fields that matter,
 points every value back to where it is printed, re-does the arithmetic in exact decimals, and only auto-approves what it
 can verify. Everything else goes to a human reviewer with the evidence next to it.
 
-**Live:** [quorum-os.vercel.app](https://quorum-os.vercel.app) · sign up, then try one of the three sample invoices on the
-first screen (one of them has a tampered total).
+**Live:** [quorum-os.vercel.app](https://quorum-os.vercel.app) · click **Try it now, no sign-up**. You get a private
+workspace on the real pipeline, three sample invoices are uploaded and checked, and you land on the one whose total was
+tampered with. Nothing is canned: it is the same API a signed-up user hits. (Free hosting sleeps when idle, so the very
+first click of the day can take up to a minute; the page says so while it waits.)
 
 ![Review: a tampered invoice. The total is boxed on the page, the arithmetic is shown not to hold, and the subtotal and tax are confirmed independently, so only the total is blamed.](docs/screenshots/review-tampered.png)
 
@@ -71,6 +76,12 @@ is correctly sent to review instead of being approved from hidden text.
 * **The verdict is the commit.** A document's status and the audit entry that explains it are written in one
   transaction. Search indexing happens afterwards and is best effort, so an indexing outage cannot turn a verified
   invoice into a failed one.
+* **A demo that is the product.** "Try it now" creates a real, temporary guest account (an OPERATOR, isolated like any
+  other user) instead of switching the UI to fake data. Guests cannot create API keys, 2FA or crawls, are deleted with
+  everything they made after a day, and can keep their work by creating an account. Expired guests are purged when the
+  next one is created, so no scheduler is needed.
+* **No "first sign-up wins".** In production only the emails in `ADMIN_EMAILS` become admin, so a public URL cannot be
+  taken over by whoever registers first.
 * **"Proven without a person" means exactly that.** The headline rate counts processed documents with no review action
   and no edited field. A reviewer approving a document unchanged is recorded, so it does not count as automatic.
 
@@ -110,14 +121,19 @@ Sample documents with checkable arithmetic (one tampered) are in [docs/samples](
 `python scripts/make_sample_invoices.py`. `python scripts/take_screenshots.py` regenerates the screenshots in this README
 from a running local instance.
 
-Optional: install [Tesseract](https://github.com/tesseract-ocr/tesseract) for scanned PDFs and images. The first account you register becomes ADMIN.
+Optional: install [Tesseract](https://github.com/tesseract-ocr/tesseract) for scanned PDFs and images. Locally the first account you register becomes ADMIN; in production set `ADMIN_EMAILS`.
 
 ## Tests
 
 ```bash
-cd backend && python -m pytest tests -q     # security & tenancy, extraction, grounding, arithmetic, product flow
+cd backend && python -m pytest tests -q     # security & tenancy, extraction, grounding, arithmetic, product flow, guests
 cd frontend && npm run typecheck && npm run lint
+python scripts/smoke_live.py https://quorum-os.vercel.app --guest   # the one-click demo, end to end, on the live site
 ```
+
+CI runs the backend suite twice, on SQLite and on Postgres 16 (with every migration applied and checked against the
+models), lints and builds the frontend, and builds both containers. A scheduled workflow keeps the free backend awake
+and runs the live smoke test once a day.
 
 ## Deploy
 
@@ -126,7 +142,8 @@ Vercel (frontend) + Render (backend) + Neon (database): see **[DEPLOY.md](DEPLOY
 ## Known limits
 
 * Extraction is tuned for invoices in the layouts above; unusual real-world layouts will route to review (by design) rather than be guessed.
-* Free-tier hosting sleeps when idle and has no Redis/RabbitMQ; use a single backend instance.
+* Free-tier hosting sleeps when idle and has no Redis/RabbitMQ; use a single backend instance. The UI retries through a
+  cold start (up to 75 s, with a notice) and the keep-warm workflow makes one rare.
 * The vector index (ChromaDB) lives on local disk; uploaded files are durable (stored in Postgres), the semantic-search index is not.
 * Tokens are still kept in `localStorage` alongside cookies; refresh-token reuse detection and 2FA-secret encryption are open items. See [AUDIT.md](AUDIT.md).
 * No third-party compliance certification (SOC 2, ISO 27001, HIPAA) is claimed.
