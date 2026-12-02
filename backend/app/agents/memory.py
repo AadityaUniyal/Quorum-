@@ -1,5 +1,5 @@
 """
-Memory Agent — drift detection using ChromaDB historical embeddings.
+Memory Agent — drift detection against the same vendor's document history.
 
 Compares key fields of the current document against the average of previously
 processed documents from the same vendor/entity to detect anomalous values.
@@ -26,6 +26,7 @@ def run_memory_agent(
     category: str,
     extracted_fields: dict[str, Any],
     vendor_key: str | None = None,
+    owner: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """
     Memory Agent: compares numeric fields against historical averages stored in ChromaDB.
@@ -48,8 +49,8 @@ def run_memory_agent(
     if not fields_to_check:
         return {"drift_flags": [], "summary": "Memory Agent: no numeric drift checks for this document type."}
 
-    # Fetch historical averages from ChromaDB metadata
-    historical_averages = _get_historical_averages(category, vendor_key, fields_to_check)
+    # Historical averages from this tenant's earlier documents for the same vendor
+    historical_averages = _get_historical_averages(category, vendor_key, fields_to_check, owner)
 
     for field in fields_to_check:
         raw_val = extracted_fields.get(field)
@@ -108,49 +109,58 @@ def run_memory_agent(
     return {"drift_flags": drift_flags, "summary": summary}
 
 
+MIN_HISTORY_SAMPLES = 2  # never flag drift from a single earlier document
+
+
 def _get_historical_averages(
     category: str,
     vendor_key: str | None,
     fields: list[str],
+    owner: dict[str, Any] | None = None,
 ) -> dict[str, float]:
     """
-    Query ChromaDB for recent documents of the same category/vendor
-    and compute the average value of each numeric field from metadata.
+    Average of each numeric field over the caller's earlier documents from the same vendor.
+
+    Strictly tenant-scoped: the history comes from the organization (or, without one, the uploader) that
+    owns the current document, never from other tenants. Without an owner or vendor there is no history.
     """
+    if not vendor_key or not owner:
+        return {}
     try:
-        from app.services.vector_store import collection
+        from app.database import SessionLocal
+        from app.models.document import Document, DocumentCategory, ExtractedField
+        from app.services.invoice_parser import parse_amount
 
-        where: dict = {"category": category}
-        if vendor_key:
-            where["vendor_name"] = vendor_key
+        db = SessionLocal()
+        try:
+            q = (
+                db.query(ExtractedField.field_key, ExtractedField.consensus_value)
+                .join(Document, Document.id == ExtractedField.document_id)
+                .filter(
+                    Document.deleted_at.is_(None),
+                    Document.category == DocumentCategory(category),
+                    Document.vendor_name == vendor_key,
+                    ExtractedField.field_key.in_(fields),
+                )
+            )
+            if owner.get("organization_id"):
+                q = q.filter(Document.organization_id == owner["organization_id"])
+            elif owner.get("user_id"):
+                q = q.filter(Document.uploaded_by == owner["user_id"])
+            else:
+                return {}
+            if owner.get("exclude_document_id"):
+                q = q.filter(Document.id != owner["exclude_document_id"])
+            rows = q.limit(500).all()
+        finally:
+            db.close()
 
-        results = collection.get(
-            where=where,
-            limit=50,
-            include=["metadatas"],
-        )
-
-        if not results or not results.get("metadatas"):
-            return {}
-
-        averages: dict[str, list[float]] = {f: [] for f in fields}
-        for meta in results["metadatas"]:
-            for field in fields:
-                raw = meta.get(field)
-                if raw is not None:
-                    try:
-                        val = float(str(raw).replace("$", "").replace(",", "").strip())
-                        if val > 0:
-                            averages[field].append(val)
-                    except (ValueError, TypeError):
-                        pass
-
-        return {
-            f: sum(vals) / len(vals)
-            for f, vals in averages.items()
-            if vals
-        }
-
+        samples: dict[str, list[float]] = {f: [] for f in fields}
+        for key, raw in rows:
+            amt = parse_amount(raw)
+            if amt is not None and amt > 0:
+                samples[key].append(float(amt))
+        return {f: sum(v) / len(v) for f, v in samples.items() if len(v) >= MIN_HISTORY_SAMPLES}
     except Exception as exc:
-        logger.debug(f"Memory Agent history lookup failed (non-critical): {exc}")
+        logger.warning(f"Memory Agent history lookup failed (non-critical): {exc}")
         return {}

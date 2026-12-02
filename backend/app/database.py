@@ -58,7 +58,13 @@ def _resolve_db_url(url: str) -> tuple[str, dict]:
     connect_args = {"connect_timeout": 15}
 
     # Strip channel_binding (unsupported by psycopg2)
-    clean_url = re.sub(r'[&?]channel_binding=[^&]*', '', url).replace('&&', '&').rstrip('&').rstrip('?')
+    # (Parse the query string: a regex that eats the leading '?' turns Neon's standard
+    #  "?channel_binding=require&sslmode=require" into "...dbname&sslmode=require".)
+    clean_url = url
+    if not url.startswith("sqlite"):
+        _p = urlparse(url)
+        _q = [(k, v) for k, v in parse_qsl(_p.query, keep_blank_values=True) if k.lower() != "channel_binding"]
+        clean_url = urlunparse(_p._replace(query=urlencode(_q)))
 
     if clean_url.startswith("sqlite"):
         return clean_url, {"check_same_thread": False}

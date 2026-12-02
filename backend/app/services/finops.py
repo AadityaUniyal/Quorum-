@@ -61,19 +61,16 @@ def record_token_usage(
         raise e
 
 
-def get_finops_summary(db: Session, organization_id: UUID | str | None = None) -> dict[str, Any]:
-    """Returns FinOps cost and token summary breakdown."""
-    query = db.query(TokenUsage)
-    if organization_id:
-        try:
-            org_uuid = UUID(str(organization_id))
-            query = query.filter((TokenUsage.organization_id == org_uuid) | (TokenUsage.organization_id.is_(None)))
-        except Exception:
-            pass
+def get_finops_summary(db: Session, user: Any) -> dict[str, Any]:
+    """Returns FinOps cost and token summary, scoped to the caller's org (or just the caller)."""
+    if getattr(user, "organization_id", None):
+        scope = TokenUsage.organization_id == user.organization_id
+    else:
+        scope = TokenUsage.user_id == user.id
 
-    total_records = query.count()
-    total_tokens = db.query(func.coalesce(func.sum(TokenUsage.total_tokens), 0)).scalar() or 0
-    total_cost = db.query(func.coalesce(func.sum(TokenUsage.estimated_cost_usd), 0.0)).scalar() or 0.0
+    total_records = db.query(func.count(TokenUsage.id)).filter(scope).scalar() or 0
+    total_tokens = db.query(func.coalesce(func.sum(TokenUsage.total_tokens), 0)).filter(scope).scalar() or 0
+    total_cost = db.query(func.coalesce(func.sum(TokenUsage.estimated_cost_usd), 0.0)).filter(scope).scalar() or 0.0
 
     model_breakdown = (
         db.query(
@@ -82,6 +79,7 @@ def get_finops_summary(db: Session, organization_id: UUID | str | None = None) -
             func.sum(TokenUsage.total_tokens).label("tokens"),
             func.sum(TokenUsage.estimated_cost_usd).label("cost"),
         )
+        .filter(scope)
         .group_by(TokenUsage.model_name)
         .all()
     )

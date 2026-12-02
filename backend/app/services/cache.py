@@ -16,6 +16,8 @@ _redis_client = None
 def get_redis_client() -> redis.Redis:
     """Return a singleton synchronous Redis client."""
     global _redis_client
+    if not settings.redis_configured:
+        raise ConnectionError("Redis is not configured")
     if _redis_client is None:
         redis_url = settings.get_redis_url()
         if redis_url:
@@ -40,6 +42,8 @@ _redis_async_client = None
 def get_redis_async_client() -> aioredis.Redis:
     """Return a singleton async Redis client for regular async commands."""
     global _redis_async_client
+    if not settings.redis_configured:
+        raise ConnectionError("Redis is not configured")
     if _redis_async_client is None:
         _redis_async_client = aioredis.from_url(
             settings.get_redis_url(),
@@ -58,6 +62,8 @@ def get_redis_pubsub_client() -> aioredis.Redis:
     cannot execute regular Redis commands.
     """
     global _redis_pubsub_client
+    if not settings.redis_configured:
+        raise ConnectionError("Redis is not configured")
     if _redis_pubsub_client is None:
         _redis_pubsub_client = aioredis.from_url(
             settings.get_redis_url(),
@@ -155,6 +161,8 @@ def acquire_redis_semaphore(name: str, limit: int, timeout: int = 180) -> str | 
     import uuid
     if settings.ENVIRONMENT.lower() in {"testing", "test"}:
         return f"test_owner:{uuid.uuid4()}"
+    if not settings.redis_configured:
+        return f"fallback:{uuid.uuid4()}"  # single-process: no distributed semaphore needed
     try:
         client = get_redis_client()
         sem_key = f"semaphore:{name}"

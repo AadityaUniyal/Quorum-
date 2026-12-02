@@ -1,4 +1,5 @@
 import hashlib
+import logging
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile, status
@@ -14,8 +15,9 @@ from app.routes.auth import RoleChecker
 from app.schemas.document import DocumentCreateSchema, DocumentResponse, DocumentSimpleResponse
 from app.services.auth_access import filter_documents_for_user, require_document_read, require_document_write
 from app.services.queue import publish_document_event
-from app.services.storage import delete_stored_file, save_uploaded_file
+from app.services.storage import delete_stored_file, ensure_local_file, persist_file_blob, save_uploaded_file
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/documents", tags=["documents"])
 
 # Role permissions
@@ -115,6 +117,8 @@ async def batch_upload_documents(
                 content_hash=content_hash,
             )
             db.add(db_doc)
+            db.flush()
+            persist_file_blob(db, db_doc)
             db.commit()
             db.refresh(db_doc)
 
@@ -162,18 +166,28 @@ async def batch_upload_documents(
                 "error": None
             })
 
-        except Exception as file_err:
+        except HTTPException as file_err:
+            failed += 1
+            errors_out.append({"filename": getattr(file, "filename", "unknown"), "error": str(file_err.detail)})
+            items_out.append({
+                "document_id": None, "filename": getattr(file, "filename", "unknown"),
+                "category": None, "status": "FAILED", "error": str(file_err.detail),
+            })
+            db.rollback()
+        except Exception:
+            logger.exception("Batch upload failed for %s", getattr(file, "filename", "unknown"))
+            db.rollback()
             failed += 1
             errors_out.append({
                 "filename": getattr(file, "filename", "unknown"),
-                "error": str(file_err)
+                "error": "Upload failed. Please try again."
             })
             items_out.append({
                 "document_id": None,
                 "filename": getattr(file, "filename", "unknown"),
                 "category": None,
                 "status": "FAILED",
-                "error": str(file_err)
+                "error": "Upload failed. Please try again."
             })
 
     return BatchUploadResponse(
@@ -253,6 +267,8 @@ async def upload_document(
             content_hash=content_hash,
         )
         db.add(db_doc)
+        db.flush()
+        persist_file_blob(db, db_doc)
         db.commit()
         db.refresh(db_doc)
 
@@ -292,9 +308,12 @@ async def upload_document(
         if not isinstance(e, HTTPException) and not hasattr(e, "status_code"):
             # Clean up file in case of database registration errors
             delete_stored_file(storage_data["file_path"])
+        if isinstance(e, HTTPException):
+            raise
+        logger.exception("Failed to record document upload")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to record document upload: {str(e)}"
+            detail="Failed to record document upload."
         ) from e
 
 
@@ -361,6 +380,134 @@ def list_documents(
 
 
 # Get single document details (Tenant-safe)
+@router.get("/dlq", status_code=status.HTTP_200_OK)
+def inspect_dlq(
+    current_user: User = Depends(admin_or_operator)
+):
+    """
+    Retrieves messages from DLQ for inspection without acknowledging them (re-queueing immediately).
+    """
+    import json
+    import os
+
+    import pika
+
+    from app.config import settings
+    if not (settings.CLOUDAMQP_URL or os.getenv("RABBITMQ_HOST")):
+        return {"configured": False, "count": 0, "messages": [],
+                "detail": "No message broker is configured; documents are processed in-process, so there is no dead-letter queue."}
+    credentials = pika.PlainCredentials(settings.RABBITMQ_USER, settings.RABBITMQ_PASS)
+    parameters = pika.ConnectionParameters(
+        host=settings.RABBITMQ_HOST,
+        port=settings.RABBITMQ_PORT,
+        credentials=credentials,
+        socket_timeout=2,
+    )
+    messages = []
+    try:
+        connection = pika.BlockingConnection(parameters)
+        channel = connection.channel()
+        tags = []
+        for _ in range(20):
+            method_frame, header_frame, body = channel.basic_get(queue="document_processing_dlq", auto_ack=False)
+            if not method_frame:
+                break
+            try:
+                payload = json.loads(body.decode())
+            except Exception:
+                payload = {"raw": body.decode()}
+            messages.append({
+                "delivery_tag": method_frame.delivery_tag,
+                "payload": payload,
+                "headers": dict(header_frame.headers) if header_frame.headers else {}
+            })
+            tags.append(method_frame.delivery_tag)
+
+        # Nack all of them so they stay in DLQ
+        for tag in tags:
+            channel.basic_nack(delivery_tag=tag, requeue=True)
+
+        connection.close()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to inspect DLQ: {e}")
+
+    return messages
+
+
+# Requeue DLQ messages
+@router.post("/dlq/requeue", status_code=status.HTTP_200_OK)
+def requeue_dlq(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(admin_or_operator)
+):
+    """
+    Consumes all messages from DLQ and republishes them to the main queue, resetting their retry count.
+    Also updates document status to INGESTED so it is processed.
+    """
+    import os
+
+    from app.config import settings as _s
+    if not (_s.CLOUDAMQP_URL or os.getenv("RABBITMQ_HOST")):
+        return {"configured": False, "requeued": 0, "detail": "No message broker is configured."}
+    import json
+
+    import pika
+
+    from app.config import settings
+    credentials = pika.PlainCredentials(settings.RABBITMQ_USER, settings.RABBITMQ_PASS)
+    parameters = pika.ConnectionParameters(
+        host=settings.RABBITMQ_HOST,
+        port=settings.RABBITMQ_PORT,
+        credentials=credentials,
+        socket_timeout=2,
+    )
+    requeued_count = 0
+    try:
+        connection = pika.BlockingConnection(parameters)
+        channel = connection.channel()
+        while True:
+            method_frame, header_frame, body = channel.basic_get(queue="document_processing_dlq", auto_ack=False)
+            if not method_frame:
+                break
+
+            # Acknowledge from DLQ
+            channel.basic_ack(delivery_tag=method_frame.delivery_tag)
+
+            # Reset retry count in headers
+            headers = dict(header_frame.headers) if header_frame.headers else {}
+            headers["x-retry-count"] = 0
+
+            # Publish to main queue
+            channel.basic_publish(
+                exchange="",
+                routing_key="document_processing_queue",
+                body=body,
+                properties=pika.BasicProperties(
+                    delivery_mode=2,
+                    headers=headers
+                )
+            )
+            requeued_count += 1
+
+            # Update Document status back to INGESTED
+            try:
+                payload = json.loads(body.decode())
+                doc_id = payload.get("document_id")
+                if doc_id:
+                    doc = db.query(Document).filter(Document.id == doc_id).first()
+                    if doc:
+                        doc.status = DocumentStatus.INGESTED
+                        db.commit()
+            except Exception:
+                pass
+
+        connection.close()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to requeue DLQ: {e}")
+
+    return {"message": f"Successfully requeued {requeued_count} messages from DLQ."}
+
+
 @router.get("/{document_id}", response_model=DocumentResponse)
 def get_document(
     document_id: UUID,
@@ -543,125 +690,6 @@ def get_document_formal_audit(
 
 
 # Inspect DLQ messages
-@router.get("/dlq", status_code=status.HTTP_200_OK)
-def inspect_dlq(
-    current_user: User = Depends(admin_or_operator)
-):
-    """
-    Retrieves messages from DLQ for inspection without acknowledging them (re-queueing immediately).
-    """
-    import json
-
-    import pika
-
-    from app.config import settings
-    credentials = pika.PlainCredentials(settings.RABBITMQ_USER, settings.RABBITMQ_PASS)
-    parameters = pika.ConnectionParameters(
-        host=settings.RABBITMQ_HOST,
-        port=settings.RABBITMQ_PORT,
-        credentials=credentials,
-        socket_timeout=2,
-    )
-    messages = []
-    try:
-        connection = pika.BlockingConnection(parameters)
-        channel = connection.channel()
-        tags = []
-        for _ in range(20):
-            method_frame, header_frame, body = channel.basic_get(queue="document_processing_dlq", auto_ack=False)
-            if not method_frame:
-                break
-            try:
-                payload = json.loads(body.decode())
-            except Exception:
-                payload = {"raw": body.decode()}
-            messages.append({
-                "delivery_tag": method_frame.delivery_tag,
-                "payload": payload,
-                "headers": dict(header_frame.headers) if header_frame.headers else {}
-            })
-            tags.append(method_frame.delivery_tag)
-
-        # Nack all of them so they stay in DLQ
-        for tag in tags:
-            channel.basic_nack(delivery_tag=tag, requeue=True)
-
-        connection.close()
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to inspect DLQ: {e}")
-
-    return messages
-
-
-# Requeue DLQ messages
-@router.post("/dlq/requeue", status_code=status.HTTP_200_OK)
-def requeue_dlq(
-    db: Session = Depends(get_db),
-    current_user: User = Depends(admin_or_operator)
-):
-    """
-    Consumes all messages from DLQ and republishes them to the main queue, resetting their retry count.
-    Also updates document status to INGESTED so it is processed.
-    """
-    import json
-
-    import pika
-
-    from app.config import settings
-    credentials = pika.PlainCredentials(settings.RABBITMQ_USER, settings.RABBITMQ_PASS)
-    parameters = pika.ConnectionParameters(
-        host=settings.RABBITMQ_HOST,
-        port=settings.RABBITMQ_PORT,
-        credentials=credentials,
-        socket_timeout=2,
-    )
-    requeued_count = 0
-    try:
-        connection = pika.BlockingConnection(parameters)
-        channel = connection.channel()
-        while True:
-            method_frame, header_frame, body = channel.basic_get(queue="document_processing_dlq", auto_ack=False)
-            if not method_frame:
-                break
-
-            # Acknowledge from DLQ
-            channel.basic_ack(delivery_tag=method_frame.delivery_tag)
-
-            # Reset retry count in headers
-            headers = dict(header_frame.headers) if header_frame.headers else {}
-            headers["x-retry-count"] = 0
-
-            # Publish to main queue
-            channel.basic_publish(
-                exchange="",
-                routing_key="document_processing_queue",
-                body=body,
-                properties=pika.BasicProperties(
-                    delivery_mode=2,
-                    headers=headers
-                )
-            )
-            requeued_count += 1
-
-            # Update Document status back to INGESTED
-            try:
-                payload = json.loads(body.decode())
-                doc_id = payload.get("document_id")
-                if doc_id:
-                    doc = db.query(Document).filter(Document.id == doc_id).first()
-                    if doc:
-                        doc.status = DocumentStatus.INGESTED
-                        db.commit()
-            except Exception:
-                pass
-
-        connection.close()
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to requeue DLQ: {e}")
-
-    return {"message": f"Successfully requeued {requeued_count} messages from DLQ."}
-
-
 @router.get("/settings/synonyms")
 def get_synonyms(current_user: User = Depends(any_user)):
     from app.services.local_engine import load_local_synonyms
@@ -712,6 +740,7 @@ def get_document_spatial_layout(
     require_document_read(current_user, doc)
 
     from app.services.spatial_grounding import SpatialGroundingEngine
+    ensure_local_file(db, doc)
     layout = SpatialGroundingEngine.extract_spatial_layout(doc.file_path)
     return layout
 
@@ -782,7 +811,7 @@ def export_document_erp(
         payload = export_to_universal_json(doc)
         return JSONResponse(
             content=payload,
-            headers={"Content-Disposition": f'attachment; filename="{safe_fn}_docintel.json"'}
+            headers={"Content-Disposition": f'attachment; filename="{safe_fn}_quorum.json"'}
         )
 
     else:

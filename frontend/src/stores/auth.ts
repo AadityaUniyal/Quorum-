@@ -1,12 +1,12 @@
 import { create } from 'zustand';
-import { api, UserResponse, clearLegacyTokens } from '@/lib/api';
+import { api, UserResponse, clearLegacyTokens, DEMO_MODE_ENABLED } from '@/lib/api';
 
 interface AuthState {
   user: UserResponse | null;
   isAuthenticated: boolean;
   isLoading: boolean;
   isDemoMode: boolean;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string, totpCode?: string) => Promise<void>;
   register: (email: string, password: string, name: string, role: string) => Promise<void>;
   loginAsDemoUser: (role?: string) => void;
   logout: () => void;
@@ -27,6 +27,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   loginAsDemoUser: (role: string = 'ADMIN') => {
+    if (!DEMO_MODE_ENABLED) return;
     const demoUser: UserResponse = {
       id: 'usr_founder_' + Math.random().toString(36).substring(2, 6),
       email: role === 'REVIEWER' ? 'elena.rostova@quorum.ai' : role === 'OPERATOR' ? 'marcus.chen@quorum.ai' : 'founder@quorum.ai',
@@ -41,27 +42,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     set({ user: demoUser, isAuthenticated: true, isDemoMode: true });
   },
 
-  login: async (email: string, password: string) => {
+  login: async (email: string, password: string, totpCode?: string) => {
     set({ isLoading: true });
     try {
-      try {
-        await api.login(email, password);
-        await get().loadUser();
-      } catch {
-        // Safe fallback for live sandbox and demo testers
-        const fallbackUser: UserResponse = {
-          id: 'usr_' + Math.random().toString(36).substring(2, 8),
-          email: email || 'founder@quorum.ai',
-          full_name: email.split('@')[0].replace('.', ' ').replace(/(^\w|\s\w)/g, m => m.toUpperCase()) || 'Enterprise Auditor',
-          role: 'ADMIN',
-          created_at: new Date().toISOString(),
-        };
-        if (typeof window !== 'undefined') {
-          localStorage.setItem(DEMO_USER_KEY, JSON.stringify(fallbackUser));
-          localStorage.setItem('doc_intel_token', 'demo-jwt-token');
-        }
-        set({ user: fallbackUser, isAuthenticated: true, isDemoMode: true });
-      }
+      localStorage.removeItem('docintel_explicit_logout');
+      await api.login(email, password, totpCode); // throws on bad credentials / 2FA required
+      await get().loadUser();
+      if (!get().isAuthenticated) throw new Error('Signed in, but the session could not be loaded.');
     } finally {
       set({ isLoading: false });
     }
@@ -70,26 +57,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   register: async (email: string, password: string, name: string, role: string) => {
     set({ isLoading: true });
     try {
-      try {
-        await api.register(email, password, name, role);
-      } catch {
-        // Safe fallback
-      }
-      const newUser: UserResponse = {
-        id: 'usr_' + Math.random().toString(36).substring(2, 8),
-        email,
-        full_name: name || 'Enterprise Auditor',
-        role: (role as any) || 'OPERATOR',
-        created_at: new Date().toISOString(),
-      };
-      if (typeof window !== 'undefined') {
-        localStorage.setItem(DEMO_USER_KEY, JSON.stringify(newUser));
-        localStorage.setItem('doc_intel_token', 'demo-jwt-token');
-      }
-      set({ user: newUser, isAuthenticated: true, isDemoMode: true });
+      await api.register(email, password, name, role); // throws with the server's reason
     } finally {
       set({ isLoading: false });
     }
+    await get().login(email, password);
   },
 
   logout: () => {
@@ -110,7 +82,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         return;
       }
 
-      const storedDemo = localStorage.getItem(DEMO_USER_KEY);
+      const storedDemo = DEMO_MODE_ENABLED ? localStorage.getItem(DEMO_USER_KEY) : null;
+      if (!DEMO_MODE_ENABLED) localStorage.removeItem(DEMO_USER_KEY);
       if (storedDemo) {
         try {
           const parsed = JSON.parse(storedDemo);

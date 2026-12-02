@@ -24,16 +24,16 @@ interface IOSActivityRingsProps {
 }
 
 export const IOSActivityRings: React.FC<IOSActivityRingsProps> = ({
-  accuracy = 99.8,
-  consensus = 98.4,
-  slaSpeed = 95.0,
+  accuracy = 0,
+  consensus = 0,
+  slaSpeed = 0,
   size = 180,
   className,
   showLegend = true,
 }) => {
   const rings: RingData[] = [
     {
-      name: 'Extraction Accuracy',
+      name: 'Avg. Confidence',
       value: Math.min(100, Math.max(0, accuracy)),
       color: '#0071e3', // Cupertino Blue
       bgColor: 'rgba(0, 113, 227, 0.2)',
@@ -41,7 +41,7 @@ export const IOSActivityRings: React.FC<IOSActivityRingsProps> = ({
       unit: '%',
     },
     {
-      name: 'Agent Consensus',
+      name: 'Auto-verified',
       value: Math.min(100, Math.max(0, consensus)),
       color: '#30D158', // Apple Emerald
       bgColor: 'rgba(48, 209, 88, 0.2)',
@@ -49,7 +49,7 @@ export const IOSActivityRings: React.FC<IOSActivityRingsProps> = ({
       unit: '%',
     },
     {
-      name: 'Throughput SLA',
+      name: 'Needs Review',
       value: Math.min(100, Math.max(0, slaSpeed)),
       color: '#AF52DE', // Vision Purple
       bgColor: 'rgba(175, 82, 222, 0.2)',
@@ -120,7 +120,7 @@ export const IOSActivityRings: React.FC<IOSActivityRingsProps> = ({
         <div className="flex flex-col gap-3 flex-1 min-w-[200px] w-full">
           <div className="text-xs font-semibold text-white tracking-tight flex items-center justify-between pb-1 border-b border-white/10">
             <span>Operational Activity</span>
-            <span className="text-[10px] font-mono text-emerald-400">All Metrics Verified</span>
+            <span className="text-[10px] font-mono text-emerald-400">Live from your documents</span>
           </div>
 
           <div className="flex flex-col gap-2.5">

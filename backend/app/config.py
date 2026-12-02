@@ -16,7 +16,9 @@ class Settings(BaseSettings):
     DATABASE_URL: str = os.getenv("DATABASE_URL") or "sqlite:///./test.db"
 
     # Security & Auth Config
-    JWT_SECRET_KEY: str = os.getenv("JWT_SECRET_KEY") or "docintel_dev_secret_key_change_in_production_32bytes_minimum"
+    # Dev-only default. ConfigValidator refuses to boot in production with this value.
+    DEV_JWT_SECRET: str = "docintel_dev_secret_key_change_in_production_32bytes_minimum"
+    JWT_SECRET_KEY: str = os.getenv("JWT_SECRET_KEY") or os.getenv("SECRET_KEY") or DEV_JWT_SECRET
     JWT_SECRET_KEYS_ROTATION: str = os.getenv("JWT_SECRET_KEYS_ROTATION", "")  # Comma-separated previous valid keys
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
@@ -100,6 +102,11 @@ class Settings(BaseSettings):
                 self.REDIS_URL = f"redis://{password_part}{self.REDIS_HOST}:{self.REDIS_PORT}/0"
         return self
 
+    @property
+    def redis_configured(self) -> bool:
+        """True only when a Redis endpoint was explicitly provided (never assume localhost)."""
+        return bool(os.getenv("REDIS_URL") or os.getenv("REDIS_HOST") or os.getenv("UPSTASH_REDIS_REST_URL"))
+
     def get_redis_url(self) -> str:
         """Return the Redis connection URL."""
         return self.REDIS_URL
@@ -120,7 +127,16 @@ class Settings(BaseSettings):
 
     # CORS
     CORS_ORIGINS: str = os.getenv("CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000")
-    CORS_ORIGIN_REGEX: str = os.getenv("CORS_ORIGIN_REGEX", r"https://.*\.vercel\.app")
+    # Empty by default: with credentialed CORS, only explicitly listed origins are trusted.
+    # (Set e.g. https://quorum-os-.*-team\.vercel\.app for preview deploys you own.)
+    CORS_ORIGIN_REGEX: str = os.getenv("CORS_ORIGIN_REGEX", "")
+
+    # No email provider is wired up yet, so verification links can't be delivered.
+    # Leave false until one is; otherwise every non-first signup in production is locked out.
+    REQUIRE_EMAIL_VERIFICATION: bool = os.getenv("REQUIRE_EMAIL_VERIFICATION", "false").lower() in ("true", "1", "t")
+
+    # Role assigned to self-registered users (first user is always ADMIN)
+    DEFAULT_SIGNUP_ROLE: str = os.getenv("DEFAULT_SIGNUP_ROLE", "OPERATOR")
     APP_BASE_URL: str = os.getenv("APP_BASE_URL", "http://localhost:3000")
 
     def get_cors_origins(self) -> list[str]:
@@ -129,7 +145,7 @@ class Settings(BaseSettings):
 
     # Observability
     SENTRY_DSN: str | None = os.getenv("SENTRY_DSN")
-    OTLP_ENDPOINT: str = os.getenv("OTLP_ENDPOINT", "http://localhost:4317")
+    OTLP_ENDPOINT: str = os.getenv("OTLP_ENDPOINT", "")  # empty = tracing export disabled
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 

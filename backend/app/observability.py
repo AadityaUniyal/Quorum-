@@ -24,7 +24,7 @@ def init_tracing(app):
     - Silently skips setup if the exporter import fails or endpoint is blank.
     """
     resource = Resource(attributes={
-        "service.name": "googi-backend",
+        "service.name": "quorum-backend",
         "service.version": "1.0.0",
         "deployment.environment": "development" if settings.DEBUG else "production",
     })

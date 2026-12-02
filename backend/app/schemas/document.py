@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from app.models.document import DocumentCategory, DocumentStatus, FieldValidationStatus
 
@@ -43,6 +43,9 @@ class DocumentResponse(BaseModel):
     status: DocumentStatus
     ocr_text: str | None = None
     consensus_score: float | None = None
+    executive_summary: str | None = None
+    vendor_name: str | None = None
+    total_amount: float | None = None
     uploaded_by: UUID | None = None
     created_at: datetime
     updated_at: datetime
@@ -64,7 +67,10 @@ class DocumentSimpleResponse(BaseModel):
 
 class FieldUpdate(BaseModel):
     field_key: str
-    consensus_value: str
+    consensus_value: str = Field(validation_alias=AliasChoices("consensus_value", "value"))
+    confidence: float | None = None
+
+    model_config = ConfigDict(populate_by_name=True)
 
 class DocumentReviewSubmit(BaseModel):
     updates: list[FieldUpdate]

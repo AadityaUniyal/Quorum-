@@ -921,7 +921,7 @@ export default function SettingsPage() {
                       type="url"
                       value={customApiUrl}
                       onChange={(e) => setCustomApiUrl(e.target.value)}
-                      placeholder="https://quorum-backend-dvwv.onrender.com (or enterprise VPC ingress)"
+                      placeholder="https://your-backend.onrender.com (leave empty to use the built-in proxy)"
                       className="flex-1 bg-black/60 border border-white/10 rounded-xl px-3.5 py-2 text-xs font-mono text-white placeholder-zinc-600 focus:outline-none focus:border-emerald-500/50"
                     />
                     <div className="flex gap-2">
@@ -931,7 +931,7 @@ export default function SettingsPage() {
                         onClick={async () => {
                           setIsPinging(true);
                           setPingStatus('Validating node cluster...');
-                          const target = (customApiUrl.trim() || 'https://quorum-backend-dvwv.onrender.com').replace(/\/$/, '');
+                          const target = (customApiUrl.trim()).replace(/\/$/, '');
                           const start = Date.now();
                           try {
                             const res = await fetch(`${target}/health/live`, { signal: AbortSignal.timeout(4000) });

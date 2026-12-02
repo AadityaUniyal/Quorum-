@@ -5,7 +5,10 @@ export function getApiBaseUrl(): string {
       return custom.trim().replace(/\/$/, "");
     }
   }
-  return (process.env.NEXT_PUBLIC_API_URL || "https://quorum-backend-dvwv.onrender.com").replace(/\/$/, "");
+  // Default: same-origin. Next.js rewrites (next.config.ts, driven by BACKEND_URL) proxy /api/* to the
+  // backend, so cookies stay first-party and CORS isn't involved. Set NEXT_PUBLIC_API_URL only to call
+  // the backend directly (then the backend's CORS_ORIGINS and SameSite=None cookies must be configured).
+  return (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/$/, "");
 }
 
 const API_BASE_URL = getApiBaseUrl();
@@ -43,6 +46,9 @@ export interface DocumentResponse {
   status: "INGESTED" | "PROCESSING" | "FAILED" | "AWAITING_REVIEW" | "PROCESSED";
   ocr_text: string | null;
   consensus_score: number | null;
+  executive_summary?: string | null;
+  vendor_name?: string | null;
+  total_amount?: number | null;
   uploaded_by: string | null;
   created_at: string;
   updated_at: string;
@@ -153,6 +159,9 @@ export interface SemanticSearchResult {
   category: string | null;
   confidence_score: number;
   excerpt: string;
+  score?: number;
+  consensus_score?: number | null;
+  type?: "file" | "web";
 }
 
 export interface SearchResultItem {
@@ -214,6 +223,30 @@ export interface CommentResponse {
   content: string;
   created_at: string;
   user_name: string;
+}
+
+/**
+ * Demo/sandbox mode is OFF unless the build explicitly sets NEXT_PUBLIC_ENABLE_DEMO_MODE=1.
+ * When off, every API failure surfaces as a real error instead of being papered over with mock data.
+ */
+export const DEMO_MODE_ENABLED = process.env.NEXT_PUBLIC_ENABLE_DEMO_MODE === "1";
+
+export interface BenchmarkReport {
+  timestamp: string;
+  sample_size: number;
+  dataset: string;
+  methodology: string;
+  metrics: {
+    field_accuracy: number;
+    line_item_count_accuracy: number;
+    clean_auto_verify_rate: number;
+    tamper_detection_rate: number;
+    false_approvals: number;
+    avg_seconds_per_document: number;
+  };
+  per_layout_field_accuracy: Record<string, number>;
+  counts: { clean: number; tampered: number; fields_compared: number };
+  sample_failures: { layout: string; field: string; expected: unknown; got: unknown }[];
 }
 
 export function clearLegacyTokens(): void {
@@ -297,7 +330,7 @@ function appendUserAuditLog(filename: string, action: string, details: Record<st
 // ── Smart Request Wrapper with Resilient Live + Clean-Slate Engine ──────────
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const isDemoSession = typeof window !== "undefined" && Boolean(localStorage.getItem("docintel_demo_session"));
+  const isDemoSession = DEMO_MODE_ENABLED && typeof window !== "undefined" && Boolean(localStorage.getItem("docintel_demo_session"));
 
   const headers = new Headers(options.headers || {});
   if (!(options.body instanceof FormData) && !headers.has("Content-Type")) {
@@ -321,6 +354,11 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     if (response.status === 401) {
       if (isDemoSession) {
         return getMockResponse<T>(path, options);
+      }
+      // Login attempts: surface the server's reason ("Invalid email or password", "2FA code required")
+      if (path.startsWith("/api/auth/login")) {
+        const errData = await response.json().catch(() => ({}));
+        throw new Error(errData.detail || "Invalid email or password");
       }
       clearLegacyTokens();
       throw new Error("Unauthorized");
@@ -771,7 +809,7 @@ function getMockResponse<T>(path: string, options: RequestInit = {}): T {
     return userDocs.map((d) => d.filename) as unknown as T;
   }
 
-  if (path.includes("/api/search/bookmarks") || path.includes("/api/bookmarks")) {
+  if (path.includes("/api/bookmarks") || path.includes("/api/bookmarks")) {
     return [] as unknown as T;
   }
 
@@ -932,10 +970,10 @@ function getMockResponse<T>(path: string, options: RequestInit = {}): T {
 
 export const api = {
   // Authentication
-  login: async (email: string, password: string): Promise<{ access_token: string; refresh_token: string; token_type: string }> => {
+  login: async (email: string, password: string, totpCode?: string): Promise<{ access_token: string; refresh_token: string; token_type: string }> => {
     const data = await request<{ access_token: string; refresh_token: string; token_type: string }>("/api/auth/login", {
       method: "POST",
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ email, password, ...(totpCode ? { totp_code: totpCode } : {}) }),
     });
     if (typeof window !== "undefined" && data?.access_token) {
       localStorage.setItem("doc_intel_token", data.access_token);
@@ -961,7 +999,7 @@ export const api = {
   },
 
   getMe: async (): Promise<UserResponse> => {
-    if (typeof window !== "undefined") {
+    if (DEMO_MODE_ENABLED && typeof window !== "undefined") {
       const demo = localStorage.getItem("docintel_demo_session");
       if (demo) {
         try {
@@ -1153,33 +1191,40 @@ export const api = {
   },
 
   semanticSearch: async (query: string, category?: string, limit?: number): Promise<SemanticSearchResult[]> => {
-    const params = new URLSearchParams({ q: query });
-    if (category) params.append("category", category);
-    if (limit) params.append("limit", limit.toString());
-    return request(`/api/search/semantic?${params.toString()}`);
+    const rows = await request<{ document_id: string; filename: string; category: string | null; confidence_score: number; excerpt: string }[]>(
+      "/api/search/semantic",
+      { method: "POST", body: JSON.stringify({ query, category: category || null, n_results: limit || 10 }) }
+    );
+    return (rows || []).map((r) => ({
+      id: r.document_id,
+      filename: r.filename,
+      category: r.category,
+      confidence_score: r.confidence_score,
+      excerpt: r.excerpt,
+      score: r.confidence_score,
+      consensus_score: r.confidence_score,
+      type: "file" as const,
+    }));
   },
 
   searchSemantic: async (query: string, category?: string, limit?: number): Promise<SemanticSearchResult[]> => {
-    const params = new URLSearchParams({ q: query });
-    if (category) params.append("category", category);
-    if (limit) params.append("limit", limit.toString());
-    return request(`/api/search/semantic?${params.toString()}`);
+    return api.semanticSearch(query, category, limit);
   },
 
   searchSuggestions: async (query: string): Promise<string[]> => {
-    return request(`/api/search/suggestions?q=${encodeURIComponent(query)}`);
+    return request(`/api/search/suggest?q=${encodeURIComponent(query)}`);
   },
 
   searchSuggest: async (query: string): Promise<string[]> => {
-    return request(`/api/search/suggestions?q=${encodeURIComponent(query)}`);
+    return request(`/api/search/suggest?q=${encodeURIComponent(query)}`);
   },
 
   getBookmarks: async (): Promise<BookmarkResponse[]> => {
-    return request("/api/search/bookmarks");
+    return request("/api/bookmarks");
   },
 
   listBookmarks: async (): Promise<BookmarkResponse[]> => {
-    return request("/api/search/bookmarks");
+    return request("/api/bookmarks");
   },
 
   createBookmark: async (
@@ -1190,14 +1235,14 @@ export const api = {
     const payload = typeof dataOrName === "string"
       ? { name: dataOrName, query_text: queryText || "", filters }
       : dataOrName;
-    return request("/api/search/bookmarks", {
+    return request("/api/bookmarks", {
       method: "POST",
       body: JSON.stringify(payload),
     });
   },
 
   deleteBookmark: async (id: string): Promise<void> => {
-    return request(`/api/search/bookmarks/${id}`, {
+    return request(`/api/bookmarks/${id}`, {
       method: "DELETE",
     });
   },
@@ -1314,14 +1359,14 @@ export const api = {
 
   // Web Crawler
   crawlUrl: async (url: string, maxDepth: number = 2): Promise<{ job_id: string; status: string; pages_crawled?: number }> => {
-    return request("/api/crawl/start", {
+    return request("/api/crawl", {
       method: "POST",
       body: JSON.stringify({ url, max_depth: maxDepth }),
     });
   },
 
   startCrawl: async (startUrl: string, maxDepth: number = 2): Promise<{ message: string; job_id?: string }> => {
-    return request("/api/crawl/start", {
+    return request("/api/crawl", {
       method: "POST",
       body: JSON.stringify({ url: startUrl, max_depth: maxDepth }),
     });
@@ -1344,12 +1389,9 @@ export const api = {
     lockToken?: string,
     deletedKeys?: string[]
   ): Promise<{ message: string; document?: DocumentResponse }> => {
-    return request(`/api/review/${documentId}/submit`, {
+    const lockQuery = lockToken ? `?lock_token=${encodeURIComponent(lockToken)}` : "";
+    return request(`/api/review/${documentId}/submit${lockQuery}`, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(lockToken ? { "X-Lock-Token": lockToken } : {}),
-      },
       body: JSON.stringify({
         updates: updates.map((u) => ({
           field_key: u.field_key,
@@ -1459,7 +1501,7 @@ export const api = {
     history?: { role: string; content: string }[]
   ): Promise<Response> => {
     try {
-      return await fetch(`${getApiBaseUrl()}/api/rag/ask/stream`, {
+      return await fetch(`${getApiBaseUrl()}/api/rag/stream`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -1472,7 +1514,8 @@ export const api = {
           history: history ?? [],
         }),
       });
-    } catch {
+    } catch (err) {
+      if (!DEMO_MODE_ENABLED) throw err;
       const encoder = new TextEncoder();
       const mockStream = new ReadableStream({
         start(controller) {
@@ -1522,15 +1565,15 @@ export const api = {
   },
 
   verify2FA: async (totpCode: string): Promise<{ message: string; totp_enabled: boolean }> => {
-    return request(`/api/auth/2fa/verify?totp_code=${totpCode}`, { method: "POST" });
+    return request("/api/auth/2fa/verify", { method: "POST", body: JSON.stringify({ totp_code: totpCode }) });
   },
 
   disable2FA: async (totpCode: string): Promise<{ message: string; totp_enabled: boolean }> => {
-    return request(`/api/auth/2fa/disable?totp_code=${totpCode}`, { method: "POST" });
+    return request("/api/auth/2fa/disable", { method: "POST", body: JSON.stringify({ totp_code: totpCode }) });
   },
 
   validate2FA: async (totpCode: string): Promise<{ valid: boolean; message: string }> => {
-    return request(`/api/auth/2fa/validate?totp_code=${totpCode}`, { method: "POST" });
+    return request("/api/auth/2fa/validate", { method: "POST", body: JSON.stringify({ totp_code: totpCode }) });
   },
 
   // Synonyms & Line Items
@@ -1592,36 +1635,11 @@ export const api = {
     return request("/api/v1/demo/clear", { method: "DELETE" });
   },
 
-  getBenchmarks: async (): Promise<{
-    timestamp: string;
-    sample_size: number;
-    metrics: {
-      precision: number;
-      recall: number;
-      f1_score: number;
-      math_rule_accuracy: number;
-      hallucination_rate: number;
-    };
-    competitor_comparison: {
-      single_pass_gpt4_gemini: {
-        precision: number;
-        recall: number;
-        math_error_catch_rate: number;
-        hallucination_rate: number;
-      };
-      docintel_6agent_consensus: {
-        precision: number;
-        recall: number;
-        math_error_catch_rate: number;
-        hallucination_rate: number;
-      };
-    };
-    details_sample: any[];
-  }> => {
+  getBenchmarks: async (): Promise<BenchmarkReport> => {
     return request("/api/v1/benchmarks/latest");
   },
 
-  runBenchmarks: async (sampleSize = 20): Promise<any> => {
+  runBenchmarks: async (sampleSize = 12): Promise<BenchmarkReport> => {
     return request(`/api/v1/benchmarks/run?sample_size=${sampleSize}`, { method: "POST" });
   },
 

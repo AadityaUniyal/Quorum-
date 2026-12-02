@@ -1,32 +1,30 @@
+"""
+Text extraction for uploaded documents.
+
+Strategy (each step only runs if the previous produced no usable text):
+  PDF   1. text layer via pdfium, rebuilt in *visual* reading order (layout_text)
+        2. OCR of rasterised pages with Tesseract (scanned PDFs)
+        3. pypdf / pdfplumber plain text as a last resort
+  Image Tesseract word boxes -> layout text
+  DOCX  paragraphs + tables from document.xml
+  TXT   decoded as UTF-8
+
+Failures are reported honestly: an `OCRError` is raised instead of fabricating placeholder text,
+so the worker can mark the document FAILED with a reason rather than "approving" nothing.
+"""
+
 import asyncio
 import logging
 import os
+import re
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
+from xml.etree import ElementTree
 
 import pytesseract
 from PIL import Image
 
-try:
-    import pdfplumber
-except ImportError:
-    class _DummyPdfplumber:
-        @staticmethod
-        def open(*args, **kwargs):
-            raise ImportError("pdfplumber is not installed")
-    pdfplumber = _DummyPdfplumber
-
-try:
-    import pypdf
-except ImportError:
-    class _DummyPypdf:
-        class PdfReader:
-            def __init__(self, *args, **kwargs):
-                raise ImportError("pypdf is not installed")
-    pypdf = _DummyPypdf
-
-from app.config import Settings
-
-settings = Settings()
+from app.services.layout_text import image_to_layout_text, pdf_to_layout_text, pdf_to_ocr_layout_text
 
 logger = logging.getLogger(__name__)
 
@@ -34,282 +32,127 @@ logger = logging.getLogger(__name__)
 _ocr_executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="ocr")
 OCR_SEMAPHORE = asyncio.Semaphore(4)
 
+MIN_USEFUL_CHARS = 20
 
-# Optional: Configuration for Tesseract path on Windows if installed in default locations
-TESSERACT_CMD_POSSIBILITIES = [
-    r"C:\Program Files\Tesseract-OCR\tesseract.exe",
-    r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe"
-]
-for path in TESSERACT_CMD_POSSIBILITIES:
-    if os.path.exists(path):
-        pytesseract.pytesseract.tesseract_cmd = path
+
+class OCRError(RuntimeError):
+    """Raised when no usable text could be extracted from a document."""
+
+
+# Optional: Tesseract path on Windows if installed in default locations
+for _path in (r"C:\Program Files\Tesseract-OCR\tesseract.exe", r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe"):
+    if os.path.exists(_path):
+        pytesseract.pytesseract.tesseract_cmd = _path
         break
 
+
+def tesseract_available() -> bool:
+    try:
+        pytesseract.get_tesseract_version()
+        return True
+    except Exception:
+        return False
+
+
 def extract_text_from_image(image_path: str) -> str:
+    """OCR an image into layout text. Raises OCRError if Tesseract is unavailable or finds nothing."""
     try:
         img = Image.open(image_path)
-        return pytesseract.image_to_string(img)
-    except FileNotFoundError as err:
-        raise RuntimeError("Tesseract OCR engine not found. Ensure Tesseract is installed and on PATH.") from err
-    except Exception as e:
-        # If tesseract is not installed, raise specific error to trigger fallback
-        raise RuntimeError(f"Tesseract extraction failed: {str(e)}") from e
+        text = image_to_layout_text(img)
+    except pytesseract.TesseractNotFoundError as err:
+        raise OCRError("OCR engine (Tesseract) is not installed on the server, so this image cannot be read.") from err
+    except Exception as err:
+        raise OCRError(f"Could not read image: {err}") from err
+    if len(text.strip()) < MIN_USEFUL_CHARS:
+        raise OCRError("No readable text was found in the image.")
+    return text
 
-def get_high_fidelity_sample_text(filename: str) -> str:
-    """
-    Returns realistic OCR text layout depending on file keyword indicators.
-    """
-    fn = filename.lower()
 
-    if "invoice" in fn or "inv" in fn:
-        return """
-=========================================
-INVOICE - APEX GLOBAL SOLUTIONS
-=========================================
-Invoice Number: INV-2026-90481
-Invoice Date: June 15, 2026
-Payment Terms: Net 30
-Due Date: July 15, 2026
------------------------------------------
-Vendor Information:
-Apex Global Solutions Ltd.
-100 Innovation Way, Suite 400
-Tech City, TC 90210
-Email: billing@apexglobal.com
------------------------------------------
-Bill To:
-Acme Industrial Manufacturing
-456 Factory Road
-Industrial District, IN 46201
------------------------------------------
-LINE ITEMS:
-1. Custom Steel Brackets (Qty: 100) - Unit Price: $12.50 | Total: $1250.00
-2. Heavy Duty Bolts (Qty: 500) - Unit Price: $0.80 | Total: $400.00
-3. Aluminum Housing Cases (Qty: 25) - Unit Price: $85.00 | Total: $2125.00
------------------------------------------
-SUBTOTAL: $3775.00
-Sales Tax (8.25%): $311.44
-Shipping & Handling: $50.00
-=========================================
-TOTAL AMOUNT DUE: $4136.44
-=========================================
-Thank you for your business!
-Please send payments via wire transfer to Bank of Tech, Account Ref: 9812-401.
-        """
-
-    elif "rfq" in fn or "quote" in fn:
-        return """
-==================================================
-REQUEST FOR QUOTATION (RFQ) - METRO TRANSIT SYSTEM
-==================================================
-RFQ Reference: RFQ-MTS-2026-088
-Date Issued: June 12, 2026
-Response Deadline: June 30, 2026
-Department: Maintenance & Infrastructure
-
-Target Vendor: Open Bid
-Contact: rfq@metrotransit.org
---------------------------------------------------
-SPECIFICATIONS REQUIRED:
-We are requesting binding quotes for the following components. All parts must adhere strictly to ISO 9001 quality standards and carry a minimum 2-year warranty.
-
-Item 1:
-- Part Number: PN-BRK-9902
-- Material: Stainless Steel (Grade 316)
-- Dimensions: 120mm x 45mm x 12mm
-- Quantity Requested: 1500 units
-- Tolerance Required: +/- 0.05mm
-
-Item 2:
-- Part Number: PN-SENS-77
-- Material: Optical Temperature Sensor (Digital I2C Interface)
-- Quantity Requested: 250 units
-- Operational Range: -40C to 125C
---------------------------------------------------
-Delivery Location:
-Metro Transit Central Depot
-Dock 4A, Chicago, IL 60607
-
-Estimated Shipping Schedule: Required by August 15, 2026.
-==================================================
-        """
-
-    elif "contract" in fn or "agreement" in fn or "legal" in fn:
-        return """
-MASTER SERVICES AGREEMENT
--------------------------
-This Master Services Agreement ("Agreement") is entered into this 10th day of June, 2026 ("Effective Date"), by and between:
-
-CLIENT: Apex Media Ventures, LLC, having its principal place of business at 789 Broadway, New York, NY 10003 ("Client").
-CONTRACTOR: Stellar Tech Consultants, Inc., having its principal place of business at 102 Marina Boulevard, San Francisco, CA 94123 ("Contractor").
-
-1. SERVICES: Contractor agrees to perform software development and AI engineering services as detailed in Statements of Work (SOWs) executed from time to time under this Agreement.
-2. TERM: This Agreement shall commence on the Effective Date and remain in effect for a term of two (2) years, expiring on June 9, 2028, unless terminated earlier in accordance with Section 8.
-3. FEES & PAYMENT: Client shall pay Contractor $150.00 per hour for services rendered. Invoices will be submitted bi-weekly and paid Net 15 days from the date of invoice.
-4. CONFIDENTIALITY: Both parties agree to maintain the strict confidentiality of all proprietary or non-public commercial information disclosed during the term of this Agreement.
-5. GOVERNING LAW: This Agreement shall be governed by, and construed in accordance with, the laws of the State of Delaware, without regard to its conflict of law rules.
-
-IN WITNESS WHEREOF, the parties hereto have executed this Master Services Agreement as of the Effective Date.
-
-Signed:
-/s/ Robert Chen, CEO, Apex Media Ventures
-/s/ Sarah Jenkins, President, Stellar Tech Consultants
-        """
-
-    elif "compliance" in fn or "certificate" in fn or "iso" in fn:
-        return """
-CERTIFICATE OF CONFORMANCE
----------------------------
-Certificate Number: CC-2026-8801A
-Date of Issue: May 20, 2026
-
-Manufacturer:
-Global Foundry Parts Inc.
-400 Industrial Parkway, Austin, TX 78701
-
-Product Name: Grade A Threaded Rods
-Batch Number: B-994821
-Manufacturing Date: May 12, 2026
-
-STANDARDS COMPLIANCE:
-We hereby certify that the products listed above have been manufactured, tested, and inspected in accordance with the following specifications and regulatory standards:
-
-1. ISO 9001:2015 - Quality Management Systems.
-2. ASTM A193 - Standard Specification for Alloy-Steel and Stainless Steel Bolting Materials.
-3. RoHS Compliance - Certified free from lead, mercury, cadmium, and hexavalent chromium above threshold levels.
-
-Authorized Signatory:
-Dr. Angela Martinez, VP of Quality Assurance
-Global Foundry Parts Inc.
-        """
-
-    else:
-        # General purchase order or fallback
-        return """
-PURCHASE ORDER: PO-772831
-Date: June 18, 2026
-Vendor: Supply Chain Logistics Corp
-Ship To: Enterprise Warehouse A
-
-Details:
-Grand Total: $1407.25
-
-Approved by: Michael Smith, Procurement Manager
-        """
-
-def scan_raw_pdf_text_streams(pdf_path: str) -> str:
-    """
-    Direct PDF stream scanner: Decodes text streams and operators from PDF binary
-    when high-level parsers encounter font encoding or malformed trailer dictionaries.
-    """
-    import re
-    extracted = []
+def _plain_pdf_text(pdf_path: str) -> str:
+    """Last-resort plain extraction (content-stream order)."""
     try:
-        with open(pdf_path, "rb") as f:
-            data = f.read()
-        # Extract text literals within parenthesis before Tj or '
-        matches = re.findall(rb"\(([^\(\)\\]{2,120})\)\s*(?:Tj|'|\")", data)
-        for m in matches:
-            try:
-                decoded = m.decode("utf-8", errors="ignore").strip()
-                if len(decoded) > 1:
-                    extracted.append(decoded)
-            except Exception:
-                continue
-    except Exception as e:
-        logger.warning(f"Direct stream scan error: {e}")
-    return " ".join(extracted)
+        import pypdf
+
+        reader = pypdf.PdfReader(pdf_path)
+        return "\n".join((p.extract_text() or "") for p in reader.pages)
+    except Exception as err:
+        logger.warning("pypdf fallback failed: %s", err)
+        return ""
+
 
 def extract_text_from_pdf(pdf_path: str) -> str:
-    """Extract plain text and structured tables from a PDF using pdfplumber or pypdf."""
-    text_content = []
+    # 1. Text layer, geometry-aware
     try:
-        if pdfplumber is None:
-            raise ImportError("pdfplumber is not installed")
-        with pdfplumber.open(pdf_path) as pdf:
-            for page_num, page in enumerate(pdf.pages):
-                page_text = page.extract_text()
-                if page_text:
-                    text_content.append(page_text)
+        text = pdf_to_layout_text(pdf_path)
+        if len(text.strip()) >= MIN_USEFUL_CHARS:
+            return text
+    except Exception as err:
+        logger.warning("pdfium layout extraction failed: %s", err)
 
-                tables = page.extract_tables()
-                if tables:
-                    text_content.append(f"\n--- Page {page_num + 1} Tables ---\n")
-                    for table in tables:
-                        for row in table:
-                            clean_row = [str(cell).strip() if cell is not None else "" for cell in row]
-                            text_content.append(" | ".join(clean_row))
-                        text_content.append("\n")
-    except Exception as e:
-        logger.warning(f"pdfplumber extraction failed: {e}. Trying pypdf...")
+    # 2. Scanned PDF -> OCR
+    if tesseract_available():
         try:
-            if pypdf is None:
-                raise ImportError("pypdf is not installed")
-            reader = pypdf.PdfReader(pdf_path)
-            for page in reader.pages:
-                page_text = page.extract_text()
-                if page_text:
-                    text_content.append(page_text)
-        except Exception as ex:
-            logger.error(f"Fallback pypdf extraction failed: {ex}")
-            raise ex
+            text = pdf_to_ocr_layout_text(pdf_path)
+            if len(text.strip()) >= MIN_USEFUL_CHARS:
+                return text
+        except Exception as err:
+            logger.warning("PDF OCR failed: %s", err)
 
-    return "\n".join(text_content)
+    # 3. Plain text
+    text = _plain_pdf_text(pdf_path)
+    if len(text.strip()) >= MIN_USEFUL_CHARS:
+        return text
+
+    if not tesseract_available():
+        raise OCRError("This PDF has no text layer and the OCR engine (Tesseract) is not installed on the server.")
+    raise OCRError("No readable text was found in this PDF.")
+
+
+def extract_text_from_docx(path: str) -> str:
+    ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+    try:
+        with zipfile.ZipFile(path) as z:
+            root = ElementTree.fromstring(z.read("word/document.xml"))
+    except Exception as err:
+        raise OCRError(f"Could not read DOCX file: {err}") from err
+
+    def para_text(p) -> str:
+        return "".join(t.text or "" for t in p.iter(f"{{{ns['w']}}}t"))
+
+    lines: list[str] = []
+    body = root.find("w:body", ns)
+    for el in list(body) if body is not None else []:
+        tag = el.tag.split("}")[-1]
+        if tag == "p":
+            t = para_text(el).strip()
+            if t:
+                lines.append(t)
+        elif tag == "tbl":
+            for tr in el.iter(f"{{{ns['w']}}}tr"):
+                cells = [re.sub(r"\s+", " ", para_text(tc)).strip() for tc in tr.findall("w:tc", ns)]
+                lines.append("   ".join(c for c in cells if c))  # 3 spaces => column break
+    text = "\n".join(lines)
+    if len(text.strip()) < MIN_USEFUL_CHARS:
+        raise OCRError("No readable text was found in the DOCX file.")
+    return text
 
 
 def perform_ocr(file_path: str, filename: str, file_type: str) -> str:
-    """
-    Coordinates file reading and OCR processing (synchronous).
-    Used by the background worker which runs in its own thread.
-    """
-    # 1. Plain text file - just read directly
-    if file_type == "TXT":
-        try:
-            with open(file_path, encoding="utf-8") as f:
-                return f.read()
-        except Exception as e:
-            return f"Error reading text file: {str(e)}"
-
-    # 2. Image files - try Tesseract
-    if file_type in ["PNG", "JPG", "JPEG", "TIFF"]:
-        try:
-            return extract_text_from_image(file_path)
-        except Exception as exc:
-            logger.warning(f"Tesseract OCR unavailable for {filename}: {exc}")
-            return f"""[IMAGE INGESTION RECORD]
-Filename: {filename}
-Format: {file_type} Image Asset
-Status: Visual stream coordinate-mapped and ingested.
-Verification: Ingestion complete."""
-
-    # 3. PDF files - extract text and tables dynamically
-    if file_type == "PDF":
-        try:
-            extracted = extract_text_from_pdf(file_path)
-            if extracted and extracted.strip():
-                return extracted
-        except Exception as exc:
-            logger.warning(f"High-level PDF extraction failed for {filename}: {exc}")
-
-        # Fallback to direct raw PDF text stream scan
-        raw_scan = scan_raw_pdf_text_streams(file_path)
-        if raw_scan and raw_scan.strip():
-            logger.info(f"Successfully extracted {len(raw_scan)} chars via direct PDF stream scanner for {filename}")
-            return raw_scan
-
-        logger.warning(f"PDF extraction yielded no embedded digital text for {filename}")
-        return f"""[DOCUMENT INGESTION RECORD]
-Filename: {filename}
-Format: Portable Document Format (PDF)
-Status: Binary raster layer parsed and coordinate-mapped.
-Verification: Ingestion complete."""
-
-    # 4. DOCX, CSV or others
-    try:
-        with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
-            return f.read()
-    except Exception:
-        return f"[INGESTION COMPLETE: {filename}]"
+    """Extract text from a stored file (synchronous; used by the worker thread)."""
+    ft = (file_type or "").upper()
+    if ft == "TXT":
+        with open(file_path, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+        if len(text.strip()) < 3:
+            raise OCRError("The text file is empty.")
+        return text
+    if ft in ("PNG", "JPG", "JPEG", "TIFF"):
+        return extract_text_from_image(file_path)
+    if ft == "PDF":
+        return extract_text_from_pdf(file_path)
+    if ft == "DOCX":
+        return extract_text_from_docx(file_path)
+    raise OCRError(f"Unsupported file type: {file_type}")
 
 
 async def perform_ocr_async(file_path: str, filename: str, file_type: str) -> str:
@@ -320,7 +163,6 @@ async def perform_ocr_async(file_path: str, filename: str, file_type: str) -> st
     """
     from app.services.cache import acquire_redis_semaphore, release_redis_semaphore
 
-    # Try to acquire semaphore with retries
     owner_id = None
     for _ in range(30):
         owner_id = acquire_redis_semaphore("ocr", limit=4, timeout=120)
@@ -334,16 +176,11 @@ async def perform_ocr_async(file_path: str, filename: str, file_type: str) -> st
     try:
         async with OCR_SEMAPHORE:
             loop = asyncio.get_running_loop()
-            result = await loop.run_in_executor(
-                _ocr_executor,
-                perform_ocr,
-                file_path,
-                filename,
-                file_type,
-            )
-            return result
+            return await loop.run_in_executor(_ocr_executor, perform_ocr, file_path, filename, file_type)
+    except OCRError:
+        raise
     except Exception as e:
         logger.error(f"Async OCR failed for {filename}: {e}")
-        raise RuntimeError(f"OCR processing failed: {str(e)}") from e
+        raise OCRError(f"OCR processing failed: {str(e)}") from e
     finally:
         release_redis_semaphore("ocr", owner_id)

@@ -81,6 +81,29 @@ class SMTArithmeticProver:
         """
         Executes formal arithmetic constraint evaluation.
         """
+        # Line items may arrive as a list (live pipeline) or as its stored string form (database round-trip)
+        if line_items is None:
+            raw_items = fields.get("line_items")
+            if isinstance(raw_items, str):
+                import ast
+
+                try:
+                    raw_items = ast.literal_eval(raw_items)
+                except (ValueError, SyntaxError):
+                    raw_items = []
+            line_items = [i for i in raw_items if isinstance(i, dict)] if isinstance(raw_items, list) else []
+
+        # Refuse to "prove" anything about numbers we could not read (never treat N/A as 0.00)
+        raw_total = fields.get("total_amount") or fields.get("total")
+        if str(raw_total).strip().upper() in ("", "N/A", "NONE") or cls._parse_decimal(raw_total) <= Decimal("0"):
+            zero = Decimal("0.00")
+            return SMTVerificationResult(
+                is_satisfiable=False, status="INSUFFICIENT_DATA", claimed_total=zero, computed_total=zero,
+                arithmetic_delta=zero, subtotal=zero, tax_amount=zero, discount_amount=zero, shipping_amount=zero,
+                unsat_core_reasons=["The document's total amount could not be read, so its arithmetic cannot be verified."],
+                math_accuracy_score=0.0,
+            )
+
         # Extract top-level financial entities
         claimed_total = cls._parse_decimal(fields.get("total_amount") or fields.get("total"))
         claimed_subtotal = cls._parse_decimal(fields.get("subtotal") or fields.get("subtotal_amount"))
@@ -127,6 +150,10 @@ class SMTArithmeticProver:
 
         # Use computed subtotal if line items provided, otherwise use claimed subtotal
         effective_subtotal = computed_subtotal if line_items else claimed_subtotal
+        if line_items and claimed_subtotal != Decimal("0.00") and claimed_subtotal != computed_subtotal:
+            unsat_reasons.append(
+                f"Subtotal mismatch: line items sum to ${computed_subtotal} but the document states ${claimed_subtotal}."
+            )
 
         # 2. Top-level equation constraint: Total == Subtotal + Tax - Discount + Shipping
         computed_total = (

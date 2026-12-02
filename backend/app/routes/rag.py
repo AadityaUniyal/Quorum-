@@ -72,8 +72,43 @@ class RagAskResponse(BaseModel):
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
+class _MemorySessions:
+    """Process-local session store (24h TTL) used when no Redis is configured."""
+
+    def __init__(self):
+        self._data: dict[str, tuple[float, str]] = {}
+
+    def get(self, key):
+        import time
+
+        item = self._data.get(key)
+        if not item or item[0] < time.time():
+            self._data.pop(key, None)
+            return None
+        return item[1]
+
+    def set(self, key, value, ex=86400):
+        import time
+
+        if len(self._data) > 5000:  # bound memory
+            self._data.clear()
+        self._data[key] = (time.time() + ex, value)
+
+    def delete(self, key):
+        self._data.pop(key, None)
+
+
+_memory_sessions = _MemorySessions()
+_redis_down_until = 0.0
+
+
 def _get_redis():
-    """Return Redis client; return None if unavailable."""
+    """Redis client if configured and reachable, otherwise the in-process session store (never blocks)."""
+    global _redis_down_until
+    import time
+
+    if not settings.redis_configured or time.time() < _redis_down_until:
+        return _memory_sessions
     try:
         import redis
         r = redis.Redis(
@@ -81,12 +116,14 @@ def _get_redis():
             port=settings.REDIS_PORT,
             password=settings.REDIS_PASSWORD,
             decode_responses=True,
-            socket_connect_timeout=2,
+            socket_connect_timeout=0.5,
+            socket_timeout=0.5,
         )
         r.ping()
         return r
     except Exception:
-        return None
+        _redis_down_until = time.time() + 30
+        return _memory_sessions
 
 
 def _get_session_key(user: User, session_id: str) -> str:

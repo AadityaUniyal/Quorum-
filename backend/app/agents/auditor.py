@@ -59,6 +59,8 @@ def run_auditor_agent(category: DocumentCategory, extracted_fields: dict[str, An
                     discount = Decimal("0")
 
             total = _parse_decimal(extracted_fields.get("total_amount", 0))
+            if total <= 0:
+                raise InvalidOperation("Total amount is missing or not greater than zero")
 
             calculated_total = subtotal + tax + shipping - discount
             difference = abs(calculated_total - total)
@@ -174,6 +176,21 @@ def run_auditor_agent(category: DocumentCategory, extracted_fields: dict[str, An
                 "score": 0.0,
                 "notes": f"Failed to parse quantity as integer: {qty_str}"
             }
+
+    # Cross-check: sum of line items must equal the stated subtotal
+    if category == DocumentCategory.INVOICE and isinstance(extracted_fields.get("line_items"), list) \
+            and extracted_fields["line_items"] and "subtotal" in audits:
+        try:
+            items_sum = sum((_parse_decimal(i.get("total")) for i in extracted_fields["line_items"]
+                             if isinstance(i, dict) and i.get("total") is not None), Decimal("0"))
+            stated_sub = _parse_decimal(extracted_fields.get("subtotal"))
+            if abs(items_sum - stated_sub) > Decimal("0.05") and audits["subtotal"]["score"] > 0.5:
+                audits["subtotal"] = {
+                    "score": 0.5,
+                    "notes": f"Line items sum to {items_sum:.2f} but subtotal states {stated_sub:.2f}.",
+                }
+        except (InvalidOperation, ValueError, TypeError):
+            pass
 
     # Audit line items table if present
     if "line_items" in extracted_fields and isinstance(extracted_fields["line_items"], list):

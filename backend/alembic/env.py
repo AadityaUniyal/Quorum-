@@ -10,18 +10,19 @@ from logging.config import fileConfig
 
 from alembic import context
 from app.config import settings
-from app.database import Base
+from app.database import Base, _resolve_db_url
 
-# Import all models so Alembic can detect them
-from app.models import api_key, audit, auth, comment, document, search  # noqa: F401
-from sqlalchemy import engine_from_config, pool
+# Import ALL models (app/models/__init__.py registers every table) so autogenerate sees them
+import app.models  # noqa: F401
+from sqlalchemy import create_engine, pool
 
 # Alembic Config object
 config = context.config
 
 # Override sqlalchemy.url with DIRECT_DATABASE_URL if set (specifically for direct migration connections on Neon), otherwise use DATABASE_URL.
-db_url = os.environ.get("DIRECT_DATABASE_URL") or settings.DATABASE_URL
-config.set_main_option("sqlalchemy.url", db_url)
+# Normalized the same way as the app engine (driver, sslmode, Neon channel_binding stripping).
+db_url, connect_args = _resolve_db_url(os.environ.get("DIRECT_DATABASE_URL") or settings.DATABASE_URL)
+config.set_main_option("sqlalchemy.url", db_url.replace("%", "%%"))
 
 # Set up logging from alembic.ini
 if config.config_file_name is not None:
@@ -53,16 +54,13 @@ def run_migrations_online() -> None:
 
     Creates an engine and connects to the database to apply migrations.
     """
-    connectable = engine_from_config(
-        config.get_section(config.config_ini_section, {}),
-        prefix="sqlalchemy.",
-        poolclass=pool.NullPool,
-    )
+    connectable = create_engine(db_url, connect_args=connect_args, poolclass=pool.NullPool)
 
     with connectable.connect() as connection:
         context.configure(
             connection=connection,
             target_metadata=target_metadata,
+            compare_type=True,
         )
 
         with context.begin_transaction():

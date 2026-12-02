@@ -62,7 +62,9 @@ async def run_agent_safe(agent_func, *args, timeout_seconds: float = 15.0) -> di
             return {}
 
 
-async def run_agent_consensus(ocr_text: str, category: DocumentCategory) -> dict[str, Any]:
+async def run_agent_consensus(
+    ocr_text: str, category: DocumentCategory, owner: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """
     Orchestrates the full 7-agent consensus pipeline:
 
@@ -114,7 +116,7 @@ async def run_agent_consensus(ocr_text: str, category: DocumentCategory) -> dict
     try:
         memory_result = await asyncio.wait_for(
             asyncio.to_thread(
-                run_memory_agent, category.value, extracted_fields, vendor_key or None
+                run_memory_agent, category.value, extracted_fields, vendor_key or None, owner
             ),
             timeout=5.0
         )
@@ -288,12 +290,36 @@ async def run_agent_consensus(ocr_text: str, category: DocumentCategory) -> dict
     if has_anchor_arithmetic_failure:
         overall_score = min(overall_score, 0.55)
 
+    # Required-field gate: a document missing its identity/amount cannot score as "verified"
+    required_by_category = {
+        DocumentCategory.INVOICE: ("invoice_number", "vendor_name", "total_amount"),
+        DocumentCategory.PURCHASE_ORDER: ("total_amount",),
+    }
+    by_key = {f["field_key"]: f for f in field_reports}
+    missing_required = [
+        k for k in required_by_category.get(category, ())
+        if k not in by_key or by_key[k]["validation_status"] != FieldValidationStatus.VALID
+    ]
+    if missing_required:
+        overall_score = min(overall_score, 0.6)
+        logger.info(f"Required fields missing/invalid: {missing_required}")
+
+    flagged_keys = [f["field_key"] for f in field_reports if f["validation_status"] != FieldValidationStatus.VALID]
+    if flagged_keys:
+        verdict = "Needs human review: " + ", ".join(k.replace("_", " ") for k in flagged_keys[:5]) + (
+            f" (+{len(flagged_keys) - 5} more)" if len(flagged_keys) > 5 else "") + "."
+    else:
+        verdict = "All extracted fields passed automated verification."
+    executive_summary = f"{executive_summary} {verdict}".strip() if executive_summary else verdict
+
     # ── Step 8: SMT Formal Arithmetic Verification ───────────────────────────
     smt_verification_data = None
     if category in (DocumentCategory.INVOICE, DocumentCategory.PURCHASE_ORDER):
         try:
             from app.services.smt_verifier import SMTArithmeticProver
-            smt_res = SMTArithmeticProver.verify_financial_constraints(extracted_fields)
+            smt_res = SMTArithmeticProver.verify_financial_constraints(
+                extracted_fields, extracted_fields.get("line_items") or None
+            )
             smt_verification_data = {
                 "status": smt_res.status,
                 "is_satisfiable": smt_res.is_satisfiable,

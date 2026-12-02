@@ -84,7 +84,7 @@ def get_redis_client():
     global _redis_client, _redis_unavailable_until
     import time
     now = time.time()
-    if now < _redis_unavailable_until:
+    if not settings.redis_configured or now < _redis_unavailable_until:
         return _in_memory_redis_fallback
     if _redis_client is not None:
         return _redis_client
@@ -169,7 +169,9 @@ def get_review_queue(
     for doc in documents:
         uploader_name = doc.uploader.full_name if doc.uploader else "System"
         try:
-            lock_holder = get_lock_holder(str(doc.id))
+            holder_id = get_lock_holder(str(doc.id))
+            holder_user = db.query(User).filter(User.id == holder_id).first() if holder_id else None
+            lock_holder = holder_user.full_name if holder_user else None
         except Exception:
             lock_holder = None
 
@@ -197,9 +199,9 @@ def lock_document(
     require_document_write(current_user, doc)
 
     doc_id_str = str(document_id)
-    token = acquire_document_lock(doc_id_str, current_user.full_name)
+    token = acquire_document_lock(doc_id_str, str(current_user.id))
     if not token:
-        holder = get_lock_holder(doc_id_str) or "another user"
+        holder = "another reviewer" if get_lock_holder(doc_id_str) else "another user"
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"This document is currently locked for review by {holder}."
@@ -227,10 +229,10 @@ def heartbeat_lock(
     current_holder = parts[0]
     current_token = parts[1] if len(parts) > 1 else ""
 
-    if current_holder != current_user.full_name:
+    if current_holder != str(current_user.id):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"Lock is held by {current_holder}, not you."
+            detail="Lock is held by another reviewer, not you."
         )
     if lock_token and current_token != lock_token:
         raise HTTPException(
@@ -262,10 +264,10 @@ def unlock_document(
         parts = val.split(":", 1)
         holder = parts[0]
         token = parts[1] if len(parts) > 1 else ""
-        if holder != current_user.full_name and current_user.role != UserRole.ADMIN:
+        if holder != str(current_user.id) and current_user.role != UserRole.ADMIN:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Cannot unlock document locked by {holder}."
+                detail="Cannot unlock a document locked by another reviewer."
             )
         if lock_token and token != lock_token:
             raise HTTPException(
@@ -296,10 +298,10 @@ def submit_review(
         parts = val.split(":", 1)
         holder = parts[0]
         token = parts[1] if len(parts) > 1 else ""
-        if holder != current_user.full_name and current_user.role != UserRole.ADMIN:
+        if holder != str(current_user.id) and current_user.role != UserRole.ADMIN:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"This document is locked by {holder}. Please unlock it first."
+                detail="This document is locked by another reviewer."
             )
         if lock_token and token != lock_token:
             raise HTTPException(
@@ -500,3 +502,97 @@ def approve_document_stage(
 
     db.commit()
     return {"message": f"Document transitioned to stage: {next_stage}", "approval_stage": next_stage}
+
+
+class RejectRequest(BaseModel):
+    reason: str | None = None
+
+
+@router.post("/{document_id}/reject", status_code=status.HTTP_200_OK)
+def reject_document(
+    document_id: UUID,
+    body: RejectRequest | None = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(reviewer_or_admin),
+):
+    """Reject a document: marks it FAILED, resets approval stage, records who/why in the audit log."""
+    doc = db.query(Document).filter(Document.id == document_id).first()
+    require_document_write(current_user, doc)
+
+    doc.status = DocumentStatus.FAILED
+    doc.approval_stage = "OPERATOR_REVIEW"
+    db.add(AuditLog(
+        document_id=doc.id,
+        user_id=current_user.id,
+        action="DOCUMENT_REJECTED",
+        details={"reviewer": current_user.full_name, "reason": (body.reason if body else None)},
+    ))
+    if doc.uploaded_by and doc.uploaded_by != current_user.id:
+        from app.models.notification import Notification
+        db.add(Notification(
+            user_id=doc.uploaded_by,
+            title="Document rejected",
+            message=f"'{doc.filename}' was rejected by a reviewer."
+                    + (f" Reason: {body.reason}" if body and body.reason else ""),
+        ))
+    db.commit()
+    release_document_lock(str(document_id))
+    return {"message": "Document rejected", "document_id": str(doc.id), "status": doc.status.value}
+
+
+class FieldPatch(BaseModel):
+    extracted_value: str | None = None
+    consensus_value: str | None = None
+    validation_status: FieldValidationStatus | None = None
+    validation_notes: str | None = None
+
+
+@router.patch("/{document_id}/fields/{field_id}")
+def patch_field(
+    document_id: UUID,
+    field_id: UUID,
+    body: FieldPatch,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(reviewer_or_admin),
+):
+    """Edit a single extracted field with human-verification provenance and an audit entry."""
+    doc = db.query(Document).filter(Document.id == document_id).first()
+    require_document_write(current_user, doc)
+    field = db.query(ExtractedField).filter(
+        ExtractedField.id == field_id, ExtractedField.document_id == document_id
+    ).first()
+    if not field:
+        raise HTTPException(status_code=404, detail="Field not found")
+
+    before = {"consensus_value": field.consensus_value, "validation_status": field.validation_status.value}
+    if body.extracted_value is not None:
+        field.extracted_value = body.extracted_value
+    if body.consensus_value is not None:
+        field.consensus_value = body.consensus_value
+        field.is_modified = True
+        field.validation_status = FieldValidationStatus.MANUAL_CORRECTION
+    if body.validation_status is not None:
+        field.validation_status = body.validation_status
+    if body.validation_notes is not None:
+        field.validation_notes = body.validation_notes
+    field.verification_source = "HUMAN"
+    field.verified_by = current_user.id
+    field.verified_at = datetime.now(UTC).replace(tzinfo=None)
+
+    db.add(AuditLog(
+        document_id=doc.id,
+        user_id=current_user.id,
+        action="FIELD_EDITED",
+        details={"field_key": field.field_key, "before": before,
+                 "after": {"consensus_value": field.consensus_value,
+                           "validation_status": field.validation_status.value}},
+    ))
+    db.commit()
+    db.refresh(field)
+    return {
+        "id": field.id, "document_id": field.document_id, "field_key": field.field_key,
+        "extracted_value": field.extracted_value, "consensus_value": field.consensus_value,
+        "confidence_score": field.confidence_score,
+        "validation_status": field.validation_status, "validation_notes": field.validation_notes,
+        "is_modified": field.is_modified,
+    }

@@ -1,221 +1,95 @@
-# 🏛️ Quorum OS
+# Quorum
 
-<div align="center">
+**Invoice and document verification that refuses to guess.** Quorum reads a PDF or image, extracts the fields that matter,
+cross-checks them with independent agents and exact decimal arithmetic, and only auto-approves what it can verify.
+Everything else goes to a human reviewer with the evidence next to it.
 
-**The Enterprise Operating System for Autonomous Financial & Legal Document Verification**
+> Status: working end-to-end (upload → extraction → verification → human review → export). Invoices are the first-class
+> document type; contracts, RFQs and purchase orders use simpler, best-effort extraction.
 
-[![Production Live](https://img.shields.io/badge/Production%20Live-quorum--os.vercel.app-0071E3?style=for-the-badge&logo=vercel&logoColor=white)](https://quorum-os.vercel.app)
-[![Next.js 16](https://img.shields.io/badge/Next.js-16%20Turbopack-000000?style=for-the-badge&logo=next.js&logoColor=white)](https://nextjs.org/)
-[![React 19](https://img.shields.io/badge/React-19-61DAFB?style=for-the-badge&logo=react&logoColor=black)](https://react.dev/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
-[![Neon Postgres](https://img.shields.io/badge/Database-Neon%20Postgres-00E599?style=for-the-badge&logo=postgresql&logoColor=black)](https://neon.tech/)
-[![Groq LPU](https://img.shields.io/badge/Inference-Groq%20750%20tps-F55036?style=for-the-badge&logo=groq&logoColor=white)](https://groq.com/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=for-the-badge)](LICENSE)
+## What it does
 
-### 🚀 **Live Production Deployment**: [https://quorum-os.vercel.app](https://quorum-os.vercel.app)
+| Step | What happens |
+|---|---|
+| **Ingest** | PDF, PNG/JPG/TIFF, DOCX, TXT. Files are validated by magic bytes, de-duplicated by content hash, and stored durably in the database. |
+| **Read** | PDF text is rebuilt in *visual* reading order from word geometry (pdfium); text positioned off the page is ignored. Scans and photos go through Tesseract (the OCR path needs Tesseract installed and is not exercised by the automated tests). Unreadable files fail with a reason instead of producing placeholder text. |
+| **Extract** | A layout-aware parser handles label-above-value headers, inline `Label: value`, right-aligned totals blocks, line-item tables, US/EU/Indian number formats, and GST splits (CGST+SGST). |
+| **Verify** | Seven agents (extractor, critic, auditor, compliance, reconciler, memory, summary). The critic rejects *plausible-looking wrong* values (e.g. an invoice number of "PAYMENT"); the auditor checks `subtotal + tax + shipping − discount = total` and `Σ line items = subtotal` in `Decimal`; the memory agent compares against the same vendor's earlier invoices (tenant-scoped). |
+| **Decide** | Required fields must be present and valid, arithmetic must hold, and confidence must clear the threshold, otherwise the document is routed to **Review**. |
+| **Review** | Lock-protected review queue, per-field corrections with provenance, approve / reject with reason, multi-stage approval, audit log, comments, webhooks. |
+| **Prove** | Each verification is sealed with a SHA-256 Merkle root over the field set so later tampering is detectable. |
 
-[Live Production App](https://quorum-os.vercel.app) • [Core Problem](#-the-140b-enterprise-problem) • [Pillars](#-architectural-pillars) • [7-Agent Consensus](#-7-agent-consensus-mesh) • [Deterministic Math](#-deterministic-arithmetic-core) • [Quickstart](#-quickstart-guide) • [Database Architecture](#-neon-postgresql-architecture) • [ERP Integration](#-certified-erp-ledger-dispatch)
+## Measured behaviour
 
-</div>
+Run `POST /api/v1/benchmarks/run` (or open **Benchmarks** in the app). It renders synthetic invoice PDFs in three layouts
+(modern, Indian GST, European) with known answers, corrupts the total on half of them, and runs the real pipeline:
 
----
+| Metric (30 documents, seed 11) | Result |
+|---|---|
+| Field accuracy | 100% |
+| Tampered totals not auto-approved | 100% (0 false approvals) |
+| Clean invoices auto-verified | 100% |
+| Time per document | ~0.15 s |
 
-> ### 🌐 **Live Web Application**
-> Quorum OS is deployed in production and actively serving traffic on Vercel at:  
-> **👉 [https://quorum-os.vercel.app](https://quorum-os.vercel.app)**  
-> *Features: Kinetic Scroll Typography, Passkey Biometrics, 7-Agent Consensus Simulator, Interactive 2D Coordinate Grounding, SMT Formal Arithmetic Verification, Cryptographic Merkle Provenance, and Clean-Slate Zero-Seed Architecture.*
+**Read this correctly:** these are synthetic documents produced by this project, in layouts the parser was built for. The numbers
+show regression robustness, **not** accuracy on arbitrary real-world invoices, and there is no comparison with other vendors.
+A held-out evaluation on public real invoices (e.g. SROIE, CORD) is the obvious next step.
 
----
+A broken sample (`test_documents/APEX_ACQUISITIONS_INV_2026_8892.pdf`, whose totals sit off-page and are invisible to a human)
+is correctly sent to review at 43% instead of being approved from hidden text.
 
-## 🌟 Executive Summary
-
-Across Global 2000 enterprises, more than **$140 Billion** is lost annually to undetected billing errors, regulatory non-compliance, invoice overcharges, and slow manual audits. 
-
-Traditional single-model LLMs and legacy OCR engines suffer from **probabilistic arithmetic hallucinations**, context drift, and zero spatial provenance. **Quorum OS** solves this by unifying **7 autonomous specialized AI agents**, **high-speed Groq LPU + Gemini 2.0 Flash hybrid inference**, and **deterministic Python Decimal arithmetic** into an **Apple Human Interface Guidelines (HIG)**-grade operating platform.
-
----
-
-## 💥 The $140B Enterprise Problem
-
-```
-┌──────────────────────────────────────┐     ┌──────────────────────────────────────┐
-│       LEGACY SINGLE-MODEL LLMs       │     │              QUORUM OS               │
-├──────────────────────────────────────┤     ├──────────────────────────────────────┤
-│ ❌ Probabilistic math approximation  │     │ ✅ Deterministic Decimal (Δ == 0.00) │
-│ ❌ Ungrounded text without proof     │ ──▶ │ ✅ 2D Spatial Coordinate Provenance  │
-│ ❌ Single-engine hallucination bias  │     │ ✅ 7-Agent Adversarial Consensus     │
-│ ❌ Manual copy-paste into ERPs       │     │ ✅ 1-Click SAP/NetSuite/QBO Dispatch │
-│ ❌ Bloated seeded/fake data mockups  │     │ ✅ Pure Clean-Slate Per-User State   │
-└──────────────────────────────────────┘     └──────────────────────────────────────┘
-```
-
----
-
-## 🏛️ Architectural Pillars
+## Architecture
 
 ```
-                                  ┌───────────────────────────┐
-                                  │      DOCUMENT INGEST      │
-                                  │    PDF / Image / Scan     │
-                                  └─────────────┬─────────────┘
-                                                │
-                       ┌────────────────────────┴────────────────────────┐
-                       ▼                                                 ▼
-        ┌─────────────────────────────┐                   ┌─────────────────────────────┐
-        │       GROQ LPU ENGINE       │                   │    GEMINI 2.0 FLASH CORE    │
-        │   llama-3.3-70b-versatile   │                   │   Multimodal Spatial Vision │
-        │   750 tokens / second       │                   │   Complex Table & Seal OCR  │
-        │   Sub-400ms Reasoning       │                   │   Coordinate Grounding      │
-        └──────────────┬──────────────┘                   └──────────────┬──────────────┘
-                       │                                                 │
-                       └────────────────────────┬────────────────────────┘
-                                                ▼
-                                 ┌─────────────────────────────┐
-                                 │   7-AGENT ARBITRATION MESH  │
-                                 │   Deterministic Decimal Math│
-                                 │   Δ == $0.00 Verification   │
-                                 └──────────────┬──────────────┘
-                                                │
-                       ┌────────────────────────┴────────────────────────┐
-                       ▼                                                 ▼
-        ┌─────────────────────────────┐                   ┌─────────────────────────────┐
-        │    APPLE OBSIDIAN UI / HIG  │                   │    NEON PG ASYNC DATA MESH  │
-        │    Kinetic Scroll Keynote   │                   │    GIN Indexed JSONB        │
-        │    Passkey Biometric Auth   │                   │    Transactional Outbox     │
-        │    Spatial Bounding Canvas  │                   │    Certified ERP Dispatch   │
-        └─────────────────────────────┘                   └─────────────────────────────┘
+Next.js 16 (Vercel) ──/api/* rewrite──►  FastAPI (Render, Docker)  ──►  PostgreSQL (Neon)
+ React 19, TanStack Query                  SQLAlchemy 2 + Alembic        documents, fields, audit, blobs
+                                           in-process worker threads     (optional) Redis, RabbitMQ
+                                           pdfium · Tesseract · ChromaDB
 ```
 
-### 1. 🤖 7-Agent Consensus Mesh
-- **Extractor Agent**: Normalizes raw multi-column layout geometry into structured JSON schemas.
-- **Critic Agent**: Cross-examines candidate fields against raw OCR tokens to eliminate hallucinations.
-- **Auditor Agent**: Executes strict Python `decimal.Decimal` calculations ($Qty \times Price + Tax - Discount = Total$).
-- **Compliance Agent**: Validates governing law, liability caps, and payment terms against corporate policy matrices.
-- **Memory Agent**: Queries vector embeddings in ChromaDB to catch vendor price creep and duplicate invoices.
-- **Summary Agent**: Synthesizes 2-sentence executive briefs with highlighted risk factors.
-- **Reconciler Core**: Arbitrates divergent agent scoring to reach definitive mathematical consensus.
+* **Auth:** JWT in httpOnly cookies (plus Bearer), refresh rotation, bcrypt, zxcvbn password policy, TOTP 2FA, API keys, RBAC (ADMIN / REVIEWER / OPERATOR / VIEWER).
+* **Tenancy:** deny-by-default. Users see only their own documents (or their organization's); search, RAG, analytics, alerts, FinOps, and the memory agent are all scoped. Covered by tests.
+* **Schema:** owned by Alembic (`alembic upgrade head` runs on boot in production). CI fails on drift.
+* **Without Redis/RabbitMQ** the app processes documents in-process; with them configured it uses the queue + outbox relay.
+* **LLM use is optional.** Without a key, extraction and critique are deterministic. With Gemini/Groq configured the critic, summary and RAG can use them (not exercised in the automated tests).
 
-### 2. 📐 Deterministic Arithmetic & SMT Prover Core ($\Delta == 0.00$)
-- Formal **SMT (Satisfiability Modulo Theories)** first-order linear constraint verification evaluating line items, taxes, discounts, and subtotals.
-- Python `decimal.Decimal` with `ROUND_HALF_UP` prevents floating-point rounding errors.
-- Automatic support for US (`$1,234.50`) and European (`1.234,50 €`) notation.
-- 3-Way Reconciliation matching Purchase Orders (PO), Goods Receipt Notes (GRN), and Invoices with zero variance.
+## Run it locally
 
-### 3. 👁️ 2D Spatial Coordinate Provenance & Merkle Tree Seal
-- Maps all document coordinates onto a normalized $1000 \times 1000$ geometric grid.
-- **Topological Delaunay Triangulation Graph**: Connects token bounding boxes to capture multi-column tables with rotation and skew invariance.
-- **Cryptographic Merkle Provenance Tree**: Generates SHA-256 Quorum Verification Seals (QVS) providing tamper-evident line-item receipts satisfying SOC 2 Type II and SOX compliance.
-- Hovering any line item in the table illuminates its exact visual bounding box on the original document canvas with sub-millisecond response.
-
-### 4. 🍎 Apple-Grade Human Interface Guidelines & Minimalism
-- **Cupertino Obsidian Theme**: Pitch Black (`#000000`), Deep Titanium (`#0A0A0C`, `#121217`), and Apple Sapphire (`#2997FF`).
-- **Kinetic Scroll Storytelling**: Multi-stage typography transforms on scroll (*"Precision."* $\rightarrow$ *"Zero Drift."* $\rightarrow$ *"100% Provenance."* $\rightarrow$ *"Instant Dispatch."*).
-- **Passkey / Biometric Auth**: Touch ID / Face ID hardware simulation with fluid segmented pill tabs.
-- **Global Keyboard Shortcuts Suite**: Instant power-user controls via `?`, `⌘K`, `J`/`K`, `A` (Approve), `R` (Reject).
-
----
-
-## ⚡ Quickstart Guide
-
-### Prerequisites
-- **Node.js**: $\ge 20.10.0$
-- **Python**: $\ge 3.11$
-- **PostgreSQL**: Neon PostgreSQL or local instance
-- **API Keys**: Groq (`gsk_...`) and Gemini (`AQ...` / `AIza...`)
-
-### 1. Clone Repository & Setup Environment
 ```bash
-git clone https://github.com/aaditya-uniyal/Quorum.git
-cd Quorum/Quorum-
+git clone https://github.com/AadityaUniyal/Quorum-.git && cd Quorum-
 
-# Configure Environment Variables
-cp .env.example .env
-```
-
-Set your API keys in `.env`:
-```env
-GROQ_API_KEY=gsk_your_groq_key_here
-GEMINI_API_KEY=AQ_your_gemini_key_here
-DATABASE_URL=postgresql+asyncpg://user:pass@ep-cool-neon.us-east-2.aws.neon.tech/neondb?sslmode=require
-```
-
-### 2. Launch Backend (FastAPI + Neon Async Engine)
-```bash
+# Backend (SQLite by default; no other services needed)
 cd backend
-python -m venv venv
-# On Windows PowerShell:
-.\venv\Scripts\Activate.ps1
-# On macOS/Linux:
-source venv/bin/activate
+python -m venv .venv && . .venv/bin/activate        # Windows: .venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+uvicorn app.main:app --reload                       # http://localhost:8000/docs
 
-pip install -r ../requirements/requirements-base.txt
-python -m app.init_neon_db
-uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+# Frontend (new terminal)
+cd frontend && npm ci
+BACKEND_URL=http://127.0.0.1:8000 npm run dev       # http://localhost:3000
 ```
 
-### 3. Launch Frontend (Next.js 16 + React 19)
-```bash
-cd ../frontend
-npm install
-npm run dev
-```
+Optional: install [Tesseract](https://github.com/tesseract-ocr/tesseract) for scanned PDFs and images. The first account you register becomes ADMIN.
 
-
-## 🗄️ Neon PostgreSQL Architecture
-
-```sql
--- High-Performance GIN Indexes for Sub-Millisecond JSON Queries
-CREATE INDEX IF NOT EXISTS idx_docs_extracted_fields_gin 
-ON documents USING gin ((extracted_fields::jsonb));
-
-CREATE INDEX IF NOT EXISTS idx_docs_reconciliation_gin 
-ON documents USING gin ((reconciliation_result::jsonb));
-
-CREATE INDEX IF NOT EXISTS idx_docs_audit_trail_gin 
-ON documents USING gin ((audit_trail::jsonb));
-
--- Composite Index for Fast Per-User Multi-Tenant Isolation
-CREATE INDEX IF NOT EXISTS idx_docs_user_status_created 
-ON documents (user_id, status, created_at DESC);
-```
-
----
-
-## 🔗 Certified ERP Ledger Dispatch
-
-Quorum compiles verified documents directly into standard double-entry accounting records:
-
-```json
-{
-  "dispatch_id": "erp_post_884210",
-  "vendor_id": "VEND_APEX_GLOBAL",
-  "invoice_number": "INV-9042",
-  "subtotal": 44000.00,
-  "tax": 4400.00,
-  "total_billed": 48400.00,
-  "recalculated_total": 48400.00,
-  "arithmetic_delta": 0.00,
-  "verification_seal": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-  "status": "CERTIFIED_POSTED",
-  "target_erp": "SAP_S4HANA_ODATA_V4"
-}
-```
-
----
-
-## 🧪 Testing & Verification
-
-Run the comprehensive test suite across backend agents and deterministic mathematics:
+## Tests
 
 ```bash
-cd backend
-pytest tests/ -v
+cd backend && python -m pytest tests -q     # 36 tests: security & tenancy, extraction quality, product flow, algorithms
+cd frontend && npm run typecheck && npm run lint
 ```
 
----
+## Deploy
 
-## 📜 License & Compliance
+Vercel (frontend) + Render (backend) + Neon (database): see **[DEPLOY.md](DEPLOY.md)**.
 
-Distributed under the **MIT License**. See [`LICENSE`](LICENSE) for details. Built to satisfy SOC2 Type II, ISO 27001, and HIPAA compliance specifications.
+## Known limits
 
-**Live Production Link**: [https://frontend-brown-seven-19.vercel.app](https://frontend-brown-seven-19.vercel.app)
+* Extraction is tuned for invoices in the layouts above; unusual real-world layouts will route to review (by design) rather than be guessed.
+* Free-tier hosting sleeps when idle and has no Redis/RabbitMQ; use a single backend instance.
+* The vector index (ChromaDB) lives on local disk; uploaded files are durable (stored in Postgres), the semantic-search index is not.
+* Tokens are still kept in `localStorage` alongside cookies; refresh-token reuse detection and 2FA-secret encryption are open items. See [AUDIT.md](AUDIT.md).
+* No third-party compliance certification (SOC 2, ISO 27001, HIPAA) is claimed.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

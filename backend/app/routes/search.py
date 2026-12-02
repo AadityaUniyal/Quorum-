@@ -9,7 +9,7 @@ from app.database import get_db
 from app.models.auth import User, UserRole
 from app.models.document import Document, DocumentCategory, DocumentStatus
 from app.routes.auth import RoleChecker
-from app.services.auth_access import filter_documents_for_user
+from app.services.auth_access import filter_documents_for_user, require_document_read
 from app.services.cache import cache
 from app.services.export import export_to_csv, export_to_pdf
 from app.services.reranker import rerank_search_results
@@ -277,6 +277,7 @@ def export_search_results(
 def search_documents_metadata(
     response: Response,
     query: str | None = None,
+    q: str | None = None,
     category: DocumentCategory | None = None,
     status: DocumentStatus | None = None,
     min_score: float | None = None,
@@ -291,6 +292,7 @@ def search_documents_metadata(
     from app.models.search import CrawledPage, SearchLog
 
     start_time = time.time()
+    query = (query or q or "").strip() or None  # the web app sends `q`
 
     # 1. Fallback: Metadata listing when no query parameter is provided
     if not query:
@@ -574,23 +576,53 @@ def search_documents_metadata(
 @router.post("/semantic")
 def search_semantic(
     request: SemanticSearchRequest,
+    db: Session = Depends(get_db),
     current_user: User = Depends(any_user)
 ):
     filter_meta = {}
     if request.category:
         filter_meta["category"] = request.category.value
 
-    results = search_vector_store(
+    wanted = max(1, min(request.n_results or 5, 50))
+    # Over-fetch, then drop anything the caller is not authorized to see (tenant isolation).
+    candidates = search_vector_store(
         query_text=request.query,
         filter_metadata=filter_meta if filter_meta else None,
-        n_results=request.n_results
+        n_results=min(wanted * 10, 200)
     )
-    return results
+    candidate_ids = set()
+    for c in candidates:
+        try:
+            candidate_ids.add(UUID(str(c.get("document_id"))))
+        except (ValueError, TypeError):
+            continue
+    if not candidate_ids:
+        return []
+    allowed = {
+        str(row[0])
+        for row in filter_documents_for_user(db.query(Document.id), current_user)
+        .filter(Document.id.in_(candidate_ids)).all()
+    }
+    import re
+
+    best: dict[str, dict] = {}
+    for c in candidates:
+        did = str(c.get("document_id"))
+        if did not in allowed or did in best:
+            continue  # candidates arrive best-first; keep one chunk per document
+        dist = float(c.get("distance") or 0.0)
+        best[did] = {
+            **c,
+            "confidence_score": round(max(0.0, min(1.0, 1.0 - dist / 2.0)), 3),
+            "excerpt": re.sub(r"\s{2,}", "  ", (c.get("text") or "").strip())[:320],
+        }
+    return list(best.values())[:wanted]
 
 # RAG Q&A Sidebar
 @router.post("/rag")
 def ask_document_corpus(
     request: RagRequest,
+    db: Session = Depends(get_db),
     current_user: User = Depends(any_user)
 ):
     if not request.document_ids:
@@ -598,6 +630,8 @@ def ask_document_corpus(
             status_code=400,
             detail="Please specify at least one document ID for context."
         )
+    for doc_id in request.document_ids:
+        require_document_read(current_user, db.query(Document).filter(Document.id == doc_id).first())
 
     answer = query_rag_knowledge(
         document_ids=[str(doc_id) for doc_id in request.document_ids],

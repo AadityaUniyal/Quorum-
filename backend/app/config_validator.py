@@ -29,6 +29,7 @@ class ConfigValidator:
         is_production = env == "production"
 
         errors: list[str] = []
+        fatal: list[str] = []
         warnings: list[str] = []
 
         # 1. JWT Secret Validation
@@ -41,8 +42,17 @@ class ConfigValidator:
                 errors.append(msg)
             else:
                 warnings.append(msg)
-        elif jwt_secret in cls.INSECURE_SECRETS and is_production:
+        elif (jwt_secret in cls.INSECURE_SECRETS or jwt_secret == getattr(settings, "DEV_JWT_SECRET", None)) and is_production:
             errors.append("JWT_SECRET_KEY is using a known insecure default in production.")
+        if is_production and not jwt_secret:
+            fatal.append("JWT_SECRET_KEY is empty. Set a random value of at least 32 characters.")
+        if is_production and jwt_secret and len(jwt_secret) < 32:
+            fatal.append("JWT_SECRET_KEY must be at least 32 characters in production.")
+        if is_production and (jwt_secret in cls.INSECURE_SECRETS or jwt_secret == getattr(settings, "DEV_JWT_SECRET", None)):
+            fatal.append(
+                "JWT_SECRET_KEY is unset or a known default. Anyone could forge tokens. "
+                "Set JWT_SECRET_KEY (python -c \"import secrets; print(secrets.token_urlsafe(64))\")."
+            )
 
         # 2. Database URL Validation
         db_url = getattr(settings, "DATABASE_URL", "")
@@ -65,7 +75,9 @@ class ConfigValidator:
         if is_production:
             origins = settings.get_cors_origins() if hasattr(settings, "get_cors_origins") else []
             if "*" in origins:
-                errors.append("Wildcard '*' in CORS_ORIGINS is forbidden in production.")
+                fatal.append("Wildcard '*' in CORS_ORIGINS is forbidden in production.")
+            if getattr(settings, "CORS_ORIGIN_REGEX", "") in (".*", ".+", "https?://.*"):
+                fatal.append("CORS_ORIGIN_REGEX matches every origin; forbidden with credentialed CORS.")
 
         # 5. AI Credentials Guidance
         if getattr(settings, "LLM_PREFERRED_PROVIDER", "local") == "gemini":
@@ -106,6 +118,11 @@ class ConfigValidator:
                         logger.info("Auto-remediated LLM_PREFERRED_PROVIDER to 'local' (deterministic layout engine).")
                     except Exception:
                         pass
+
+        if fatal:
+            raise ConfigurationError(
+                "Refusing to start:\n" + "\n".join(f"  - {e}" for e in fatal)
+            )
 
         # Log configuration diagnostics
         if errors:

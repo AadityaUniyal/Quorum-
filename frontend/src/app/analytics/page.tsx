@@ -209,8 +209,7 @@ export default function AnalyticsPage() {
           icon={Activity}
           label="Auto Processing Rate"
           value={kpis ? Math.round(100 - kpis.human_review_rate) : 0}
-          suffix="%"
-          trend={{ value: 3.4, isPositive: true }}
+          suffix="%"
           accentColor="success"
           isLoading={kpisLoading}
         />
@@ -218,8 +217,7 @@ export default function AnalyticsPage() {
           icon={UserCheck}
           label="Human Review Rate"
           value={kpis ? Math.round(kpis.human_review_rate) : 0}
-          suffix="%"
-          trend={{ value: 1.2, isPositive: false }}
+          suffix="%"
           accentColor="warning"
           isLoading={kpisLoading}
         />
@@ -236,8 +234,7 @@ export default function AnalyticsPage() {
           icon={BarChart3}
           label="Accuracy Index"
           value={kpis ? Math.round(kpis.average_accuracy) : 0}
-          suffix="%"
-          trend={{ value: 0.5, isPositive: true }}
+          suffix="%"
           accentColor="accent"
           isLoading={kpisLoading}
         />

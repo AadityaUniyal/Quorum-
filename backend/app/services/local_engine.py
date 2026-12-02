@@ -203,49 +203,20 @@ class LocalLayoutParser:
         extracted = {}
 
         if category == "INVOICE":
-            extracted = {
-                "invoice_number": "N/A",
-                "invoice_date": "N/A",
-                "vendor_name": "N/A",
-                "subtotal": "0.00",
-                "tax": "0.00",
-                "shipping": "0.00",
-                "total_amount": "0.00",
-                "line_items": []
-            }
+            from app.services.invoice_parser import extract_invoice_fields
 
-            inv_no = re.search(r"(?:invoice\s*(?:number|no\.?|#))\s*[:\-]?\s*([a-z0-9\-]+)", text_lower)
-            if inv_no:
-                extracted["invoice_number"] = inv_no.group(1).upper()
-
-            date_match = re.search(r"(?:invoice\s*)?date\s*[:\-]?\s*([0-9a-zA-Z,/\- ]+)", text_lower)
-            if date_match:
-                extracted["invoice_date"] = date_match.group(1).strip().title()
-
-            lines = [line.strip() for line in ocr_text.split("\n") if line.strip()]
-            if lines:
-                extracted["vendor_name"] = lines[0]
-
-            subtotal = re.search(r"subtotal\s*[:\-]?\s*\$?([0-9,]+\.[0-9]{2})", text_lower)
-            if subtotal:
-                extracted["subtotal"] = subtotal.group(1).replace(",", "")
-
-            tax = re.search(r"tax\s*\([0-9\.]*%\)?\s*[:\-]?\s*\$?([0-9,]+\.[0-9]{2})", text_lower)
-            if not tax:
-                tax = re.search(r"tax\s*[:\-]?\s*\$?([0-9,]+\.[0-9]{2})", text_lower)
-            if tax:
-                extracted["tax"] = tax.group(1).replace(",", "")
-
-            shipping = re.search(r"shipping\s*[:\-]?\s*\$?([0-9,]+\.[0-9]{2})", text_lower)
-            if shipping:
-                extracted["shipping"] = shipping.group(1).replace(",", "")
-
-            total = re.search(r"(?<!sub)total(?:\s*amount)?(?:\s*due)?\s*[:\-]?\s*\$?([0-9,]+\.[0-9]{2})", text_lower)
-            if total:
-                extracted["total_amount"] = total.group(1).replace(",", "")
-
-            # Extracted Line Items
-            extracted["line_items"] = LocalTableReconstructor.extract_table(ocr_text)
+            parsed = extract_invoice_fields(ocr_text)
+            parsed.pop("_notes", None)
+            required = ("invoice_number", "vendor_name", "invoice_date", "subtotal", "total_amount")
+            for key, val in parsed.items():
+                if key == "line_items":
+                    extracted[key] = val or []
+                elif val is not None:
+                    extracted[key] = val
+                elif key in required:
+                    extracted[key] = "N/A"  # required but not found -> Critic/Auditor will flag it
+            # tax/shipping/discount absent => the document did not state them; arithmetic treats them as 0
+            extracted.setdefault("line_items", [])
 
         elif category == "RFQ":
             extracted = {
@@ -404,17 +375,68 @@ class LocalTfidfSearch:
 
         return results
 
+    FIELD_QUESTIONS = [
+        (r"\b(due\s+date|when.*due|payment\s+due|due\s+on)\b", ["due_date"]),
+        (r"\b(invoice\s+(?:number|no|#|id)|inv\s*(?:no|#))\b", ["invoice_number"]),
+        (r"\b(invoice\s+date|date\s+of\s+(?:the\s+)?invoice|issued|issue\s+date|when)\b", ["invoice_date"]),
+        (r"\b(vendor|supplier|seller|who\s+(?:issued|sent|is\s+it\s+from)|billed\s+by|from\s+whom)\b", ["vendor_name"]),
+        (r"\b(customer|billed\s+to|bill\s+to|buyer|client)\b", ["bill_to"]),
+        (r"\b(sub\s?total)\b", ["subtotal"]),
+        (r"\b(tax|vat|gst)\b", ["tax"]),
+        (r"\b(shipping|freight|delivery)\b", ["shipping"]),
+        (r"\b(discount|rebate)\b", ["discount"]),
+        (r"\b(total|amount|how\s+much|owe|owed|pay|price|cost|worth)\b", ["total_amount"]),
+        (r"\b(currency)\b", ["currency"]),
+    ]
+
+    @classmethod
+    def _answer_from_fields(cls, question: str, docs: list) -> tuple[str, list[dict]] | None:
+        q = question.lower()
+        wanted: list[str] = []
+        for pattern, keys in cls.FIELD_QUESTIONS:
+            if re.search(pattern, q):
+                wanted += [k for k in keys if k not in wanted]
+        if not wanted:
+            return None
+
+        lines, citations = [], []
+        for doc in docs:
+            by_key = {f.field_key: f for f in (getattr(doc, "fields", None) or [])}
+            cur = by_key.get("currency")
+            cur_txt = f" {cur.consensus_value}" if cur and cur.consensus_value not in (None, "N/A") else ""
+            parts = []
+            for key in wanted:
+                f = by_key.get(key)
+                if not f or f.consensus_value in (None, "", "N/A"):
+                    continue
+                money = key in ("total_amount", "subtotal", "tax", "shipping", "discount")
+                conf = f"{(f.confidence_score or 0) * 100:.0f}%"
+                parts.append(f"{key.replace('_', ' ')} = {f.consensus_value}{cur_txt if money else ''} (confidence {conf})")
+                citations.append({"document_id": str(doc.id), "filename": doc.filename,
+                                  "quote": f"{key}: {f.consensus_value}"})
+            if parts:
+                lines.append(f"{doc.filename}: " + "; ".join(parts))
+        if not lines:
+            return None
+        return "\n".join(lines), citations
+
     @classmethod
     def extractive_qa(cls, question: str, docs: list) -> tuple[str, list[dict]]:
         """
         Extractive Q&A with cosine semantic TF-IDF scoring.
         """
+        # 1) Structured answers straight from verified extracted fields (no LLM needed)
+        field_answer = cls._answer_from_fields(question, docs)
+        if field_answer:
+            return field_answer
+
         segments = []
         for doc in docs:
             text = doc.ocr_text or ""
-            sentences = re.split(r"(?<=[.!?])\s+", text)
+            # layout text is line-oriented: split on sentences AND line breaks, squeeze column padding
+            sentences = re.split(r"(?<=[.!?])\s+|\n", text)
             for sent in sentences:
-                sent_clean = sent.strip()
+                sent_clean = re.sub(r"\s{2,}", "  ", sent.strip())
                 if len(sent_clean) > 12:
                     segments.append({
                         "doc_id": str(doc.id),

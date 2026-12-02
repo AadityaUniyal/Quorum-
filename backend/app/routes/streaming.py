@@ -16,11 +16,15 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
+from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.logging_config import get_logger
+from app.database import get_db
 from app.models.auth import User
+from app.models.document import Document
 from app.routes.auth import get_current_user
+from app.services.auth_access import require_document_read
 
 logger = get_logger(__name__)
 
@@ -120,6 +124,7 @@ async def _fallback_event_stream(document_id: str) -> AsyncGenerator[str, None]:
 @router.get("/documents/{document_id}/stream")
 async def stream_document_pipeline(
     document_id: UUID,
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
     """
@@ -131,8 +136,12 @@ async def stream_document_pipeline(
 
     The stream auto-closes when processing completes or after 5 minutes.
     """
-    # Try Redis-backed streaming, fall back to polling
+    require_document_read(current_user, db.query(Document).filter(Document.id == document_id).first())
+
+    # Try Redis-backed streaming (only when configured), fall back to polling
     try:
+        if not settings.redis_configured:
+            raise ConnectionError("Redis is not configured")
         import redis as redis_lib
         r = redis_lib.Redis(
             host=settings.REDIS_HOST,

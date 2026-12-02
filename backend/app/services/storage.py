@@ -337,3 +337,31 @@ def save_uploaded_file(file: UploadFile) -> dict[str, Any]:
 
 def delete_stored_file(file_path: str) -> None:
     get_storage().delete(file_path)
+
+
+def persist_file_blob(db, doc) -> None:
+    """Store the uploaded file's bytes in the database (call after `doc` has an id)."""
+    from app.models.document import DocumentFile
+
+    if not doc.file_path or not os.path.exists(doc.file_path):
+        return
+    with open(doc.file_path, "rb") as f:
+        data = f.read()
+    db.add(DocumentFile(document_id=doc.id, content=data))
+
+
+def ensure_local_file(db, doc) -> bool:
+    """Rebuild the local file from its database copy if the disk was wiped. True if the file is available."""
+    from app.models.document import DocumentFile
+
+    if not doc.file_path:
+        return False
+    if os.path.exists(doc.file_path):
+        return True
+    blob = db.query(DocumentFile).filter(DocumentFile.document_id == doc.id).first()
+    if not blob:
+        return False
+    os.makedirs(os.path.dirname(doc.file_path) or ".", exist_ok=True)
+    with open(doc.file_path, "wb") as f:
+        f.write(blob.content)
+    return True

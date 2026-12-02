@@ -1078,6 +1078,13 @@ export default function ReviewPage() {
 
               {/* Right half: Editable fields form */}
               <div className="flex-1 overflow-y-auto p-6 scrollbar flex flex-col gap-6 relative">
+                {doc?.executive_summary && (
+                  <div className="rounded-2xl border border-blue-500/20 bg-blue-500/[0.05] p-4">
+                    <div className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-blue-300 font-mono">Summary</div>
+                    <p className="text-sm leading-relaxed text-zinc-200">{doc.executive_summary}</p>
+                  </div>
+                )}
+
                 <div className="flex items-center justify-between border-b border-white/[0.04] pb-3">
                   <h4 className="text-[10px] font-bold tracking-wider text-muted-foreground uppercase font-mono">Consensus Fields</h4>
                   <div className="flex items-center gap-2">

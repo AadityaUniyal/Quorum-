@@ -14,7 +14,7 @@ logger = logging.getLogger("app.limiter")
 
 def _init_limiter() -> Limiter:
     redis_url = settings.REDIS_URL
-    if redis_url:
+    if redis_url and settings.redis_configured:
         try:
             import redis
             # Test connectivity to Redis with short socket connect timeout

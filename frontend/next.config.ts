@@ -27,8 +27,14 @@ const nextConfig: NextConfig = {
     ];
   },
   async rewrites() {
-    const defaultBackendUrl = isVercel ? "https://docintel-api.onrender.com" : "http://127.0.0.1:8000";
-    const backendUrl = (process.env.BACKEND_URL || defaultBackendUrl).replace(/\/$/, "");
+    // Fail the Vercel build loudly instead of silently proxying to a wrong/stale host.
+    if (isVercel && !process.env.BACKEND_URL) {
+      throw new Error(
+        "BACKEND_URL is not set. In Vercel -> Project -> Settings -> Environment Variables, set BACKEND_URL " +
+          "to your Render service URL (e.g. https://quorum-backend.onrender.com), then redeploy."
+      );
+    }
+    const backendUrl = (process.env.BACKEND_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
     return [
       {
         source: "/api/streaming/:path*",

@@ -5,6 +5,7 @@ from typing import Optional
 
 from sqlalchemy import (
     JSON,
+    LargeBinary,
     Boolean,
     Column,
     DateTime,
@@ -88,6 +89,7 @@ class Document(Base):
     fields = relationship("ExtractedField", back_populates="document", cascade="all, delete-orphan")
     versions = relationship("DocumentVersion", back_populates="document", cascade="all, delete-orphan")
     review_tasks = relationship("ReviewTask", back_populates="document", cascade="all, delete-orphan")
+    blob = relationship("DocumentFile", back_populates="document", cascade="all, delete-orphan", uselist=False)
 
 
 class ExtractedField(Base):
@@ -163,3 +165,17 @@ class ReviewTask(Base):
 
     document = relationship("Document", back_populates="review_tasks")
     assignee = relationship("User", foreign_keys=[assigned_to_id])
+
+
+class DocumentFile(Base):
+    """
+    Durable copy of the uploaded file. Hosts with ephemeral disks (Render free tier) lose local files on
+    every restart; the database is the source of truth and the local file is a rebuildable cache.
+    """
+    __tablename__ = "document_files"
+
+    document_id = Column(GUID, ForeignKey("documents.id", ondelete="CASCADE"), primary_key=True)
+    content = Column(LargeBinary, nullable=False)
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC).replace(tzinfo=None))
+
+    document = relationship("Document", back_populates="blob")

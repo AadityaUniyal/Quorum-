@@ -1,5 +1,5 @@
 """
-DocIntel AI — Application Entry Point
+Quorum — Application Entry Point
 
 Production-grade FastAPI application with:
 - Structured JSON logging with trace_id correlation
@@ -104,14 +104,16 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"OpenTelemetry initialization skipped: {e}")
 
-    logger.info("DocIntel AI starting up", extra={"trace_id": "startup"})
+    logger.info("Quorum starting up", extra={"trace_id": "startup"})
 
-    # Create database tables
-    try:
-        Base.metadata.create_all(bind=engine)
-        logger.info("Database tables initialized", extra={"trace_id": "startup"})
-    except Exception as e:
-        logger.error(f"Database table creation failed: {e}", extra={"trace_id": "startup"})
+    # Schema management: Alembic owns the schema in production (see entrypoint.py).
+    # create_all is only a convenience for local SQLite / test runs.
+    if settings.ENVIRONMENT.lower() != "production":
+        try:
+            Base.metadata.create_all(bind=engine)
+            logger.info("Database tables initialized (dev/test create_all)", extra={"trace_id": "startup"})
+        except Exception as e:
+            logger.error(f"Database table creation failed: {e}", extra={"trace_id": "startup"})
 
     relay_task: asyncio.Task | None = None
     stop_event: asyncio.Event | None = None
@@ -156,7 +158,7 @@ async def lifespan(app: FastAPI):
     app.state.outbox_relay_task = None
     app.state.outbox_relay_stop_event = None
 
-    logger.info("DocIntel AI shutting down", extra={"trace_id": "shutdown"})
+    logger.info("Quorum shutting down", extra={"trace_id": "shutdown"})
 
 
 # ─── Application ─────────────────────────────────────────────────────────────
@@ -236,7 +238,7 @@ app.add_middleware(TraceIDMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.get_cors_origins(),
-    allow_origin_regex=settings.CORS_ORIGIN_REGEX,
+    allow_origin_regex=settings.CORS_ORIGIN_REGEX or None,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -329,8 +331,14 @@ def health_readiness():
         health["checks"]["database"] = {"status": "disconnected"}
         health["status"] = "degraded"
 
-    # Check Redis
-    try:
+    def _configured(*names: str) -> bool:
+        return any(os.getenv(n) for n in names)
+
+    # Check Redis (optional: only reported when configured)
+    if not _configured("REDIS_URL", "REDIS_HOST", "UPSTASH_REDIS_REST_URL"):
+        health["checks"]["redis"] = {"status": "not_configured"}
+    else:
+      try:
         import redis as redis_lib
         r = redis_lib.Redis(
             host=settings.REDIS_HOST,
@@ -342,13 +350,16 @@ def health_readiness():
         r.ping()
         health["checks"]["redis"] = {"status": "connected"}
         r.close()
-    except Exception as e:
+      except Exception as e:
         logger.warning(f"Health check: Redis disconnected: {e}")
         health["checks"]["redis"] = {"status": "disconnected"}
         health["status"] = "degraded"
 
-    # Check RabbitMQ
-    try:
+    # Check RabbitMQ (optional: documents are processed in-process when no broker is configured)
+    if not _configured("CLOUDAMQP_URL", "RABBITMQ_URL", "RABBITMQ_HOST"):
+        health["checks"]["rabbitmq"] = {"status": "not_configured"}
+    else:
+      try:
         import socket
         with socket.create_connection((settings.RABBITMQ_HOST, settings.RABBITMQ_PORT), timeout=0.5):
             pass
@@ -366,7 +377,7 @@ def health_readiness():
         )
         connection.close()
         health["checks"]["rabbitmq"] = {"status": "connected"}
-    except Exception as e:
+      except Exception as e:
         logger.warning(f"Health check: RabbitMQ disconnected: {e}")
         health["checks"]["rabbitmq"] = {"status": "disconnected"}
         health["status"] = "degraded"
@@ -386,6 +397,8 @@ def health_readiness():
 
 
 def get_queue_depth() -> int:
+    if not (os.getenv("CLOUDAMQP_URL") or os.getenv("RABBITMQ_URL") or os.getenv("RABBITMQ_HOST")):
+        return 0
     try:
         import pika
 
@@ -420,43 +433,43 @@ def prometheus_metrics():
     for agent_name, latency_list in agent_latencies.items():
         if latency_list:
             avg_lat = sum(latency_list) / len(latency_list)
-            agent_lines.append(f'googi_agent_latency_seconds{{agent="{agent_name}"}} {round(avg_lat, 4)}')
+            agent_lines.append(f'quorum_agent_latency_seconds{{agent="{agent_name}"}} {round(avg_lat, 4)}')
 
     lines = [
-        '# HELP googi_http_requests_total Total HTTP requests',
-        '# TYPE googi_http_requests_total counter',
-        f'googi_http_requests_total {data["requests_total"]}',
+        '# HELP quorum_http_requests_total Total HTTP requests',
+        '# TYPE quorum_http_requests_total counter',
+        f'quorum_http_requests_total {data["requests_total"]}',
 
-        '# HELP googi_http_request_latency_avg_ms Average HTTP request latency in ms',
-        '# TYPE googi_http_request_latency_avg_ms gauge',
-        f'googi_http_request_latency_avg_ms {data["request_latency_avg_ms"]}',
+        '# HELP quorum_http_request_latency_avg_ms Average HTTP request latency in ms',
+        '# TYPE quorum_http_request_latency_avg_ms gauge',
+        f'quorum_http_request_latency_avg_ms {data["request_latency_avg_ms"]}',
 
-        '# HELP googi_http_request_latency_p50_ms P50 HTTP request latency in ms',
-        '# TYPE googi_http_request_latency_p50_ms gauge',
-        f'googi_http_request_latency_p50_ms {data["request_latency_p50_ms"]}',
+        '# HELP quorum_http_request_latency_p50_ms P50 HTTP request latency in ms',
+        '# TYPE quorum_http_request_latency_p50_ms gauge',
+        f'quorum_http_request_latency_p50_ms {data["request_latency_p50_ms"]}',
 
-        '# HELP googi_http_request_latency_p95_ms P95 HTTP request latency in ms',
-        '# TYPE googi_http_request_latency_p95_ms gauge',
-        f'googi_http_request_latency_p95_ms {data["request_latency_p95_ms"]}',
+        '# HELP quorum_http_request_latency_p95_ms P95 HTTP request latency in ms',
+        '# TYPE quorum_http_request_latency_p95_ms gauge',
+        f'quorum_http_request_latency_p95_ms {data["request_latency_p95_ms"]}',
 
-        '# HELP googi_http_request_latency_p99_ms P99 HTTP request latency in ms',
-        '# TYPE googi_http_request_latency_p99_ms gauge',
-        f'googi_http_request_latency_p99_ms {data["request_latency_p99_ms"]}',
+        '# HELP quorum_http_request_latency_p99_ms P99 HTTP request latency in ms',
+        '# TYPE quorum_http_request_latency_p99_ms gauge',
+        f'quorum_http_request_latency_p99_ms {data["request_latency_p99_ms"]}',
 
-        '# HELP googi_rabbitmq_queue_depth RabbitMQ queue depth',
-        '# TYPE googi_rabbitmq_queue_depth gauge',
-        f'googi_rabbitmq_queue_depth{{queue="documents"}} {q_depth}',
+        '# HELP quorum_rabbitmq_queue_depth RabbitMQ queue depth',
+        '# TYPE quorum_rabbitmq_queue_depth gauge',
+        f'quorum_rabbitmq_queue_depth{{queue="documents"}} {q_depth}',
 
-        '# HELP googi_documents_processed_total Total documents successfully processed',
-        '# TYPE googi_documents_processed_total counter',
-        f'googi_documents_processed_total {data["documents_processed"]}',
+        '# HELP quorum_documents_processed_total Total documents successfully processed',
+        '# TYPE quorum_documents_processed_total counter',
+        f'quorum_documents_processed_total {data["documents_processed"]}',
 
-        '# HELP googi_documents_failed_total Total documents failed in processing',
-        '# TYPE googi_documents_failed_total counter',
-        f'googi_documents_failed_total {data["documents_failed"]}',
+        '# HELP quorum_documents_failed_total Total documents failed in processing',
+        '# TYPE quorum_documents_failed_total counter',
+        f'quorum_documents_failed_total {data["documents_failed"]}',
 
-        '# HELP googi_agent_latency_seconds Average agent processing latency in seconds',
-        '# TYPE googi_agent_latency_seconds gauge',
+        '# HELP quorum_agent_latency_seconds Average agent processing latency in seconds',
+        '# TYPE quorum_agent_latency_seconds gauge',
     ] + agent_lines
 
     return "\n".join(lines)

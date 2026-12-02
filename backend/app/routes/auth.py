@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import jwt
+from pydantic import BaseModel, EmailStr
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
@@ -39,6 +40,7 @@ from app.schemas.auth import (
     UserCreate,
     UserLogin,
     UserResponse,
+    UserRoleUpdate,
 )
 
 logger = logging.getLogger(__name__)
@@ -86,7 +88,7 @@ def get_current_user(
         api_key_record = db.query(ApiKey).filter(ApiKey.hashed_key == hashed_key).first()
         if not api_key_record or not api_key_record.is_active:
             raise credentials_exception
-        if api_key_record.expires_at and api_key_record.expires_at < datetime.now(UTC):
+        if api_key_record.expires_at and _is_past(api_key_record.expires_at):
             raise credentials_exception
         user = db.query(User).filter(User.id == api_key_record.user_id).first()
         if not user:
@@ -134,6 +136,14 @@ def get_current_user(
     return user
 
 
+def _is_past(moment: datetime) -> bool:
+    """True if `moment` (naive UTC from the DB, or tz-aware) is in the past."""
+    now = datetime.now(UTC)
+    if moment.tzinfo is None:
+        now = now.replace(tzinfo=None)
+    return moment < now
+
+
 class RoleChecker:
     def __init__(self, allowed_roles: list[UserRole]):
         self.allowed_roles = allowed_roles
@@ -160,8 +170,15 @@ def register_user(request: Request, user_data: UserCreate, db: Session = Depends
 
     # First user is ADMIN; public registration is VIEWER
     user_count = db.query(User).count()
-    assigned_role = UserRole.ADMIN if user_count == 0 else UserRole.VIEWER
-    is_verified_status = True if (user_count == 0 or settings.DEBUG or settings.DATABASE_URL.startswith("sqlite") or "sqlite" in settings.DATABASE_URL) else False
+    try:
+        default_role = UserRole(settings.DEFAULT_SIGNUP_ROLE.upper())
+    except ValueError:
+        default_role = UserRole.OPERATOR
+    # Never allow self-service sign-up to mint admins (first user bootstraps the platform).
+    if default_role == UserRole.ADMIN:
+        default_role = UserRole.OPERATOR
+    assigned_role = UserRole.ADMIN if user_count == 0 else default_role
+    is_verified_status = True if (user_count == 0 or not settings.REQUIRE_EMAIL_VERIFICATION) else False
 
     is_valid_pass, err_msg = validate_password_strength(user_data.password)
     if not is_valid_pass:
@@ -194,7 +211,7 @@ def verify_email(token: str, db: Session = Depends(get_db)):
     user = db.query(User).filter(User.verification_token == token).first()
     if not user:
         raise HTTPException(status_code=400, detail="Invalid or expired verification token.")
-    if user.verification_token_expires_at and user.verification_token_expires_at < datetime.now(UTC):
+    if user.verification_token_expires_at and _is_past(user.verification_token_expires_at):
         raise HTTPException(status_code=400, detail="Verification token has expired. Please sign up again.")
 
     user.is_verified = True
@@ -219,6 +236,16 @@ def login(request: Request, login_data: UserLogin, response: Response, db: Sessi
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Please verify your email address before logging in. Check your mailbox for the verification link."
         )
+
+    if getattr(user, "totp_enabled", False):
+        if not login_data.totp_code:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="2FA code required",
+                headers={"X-2FA-Required": "true"},
+            )
+        if not _verify_totp(user, login_data.totp_code):
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid 2FA code")
 
     access_token = create_access_token(user)
     refresh_token = create_refresh_token(user)
@@ -303,7 +330,8 @@ def login_microsoft_callback(code: str, response: Response, db: Session = Depend
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 def logout(request: Request, response: Response, current_user: User = Depends(get_current_user)):
-    token_str = request.cookies.get("access_token")
+    auth_header = request.headers.get("Authorization", "")
+    token_str = auth_header[7:] if auth_header.lower().startswith("bearer ") else request.cookies.get("access_token")
     if token_str:
         try:
             payload = decode_token(token_str)
@@ -425,7 +453,7 @@ def create_api_key(
     current_user: User = Depends(get_current_user)
 ):
     raw_secret = secrets.token_hex(24)
-    api_key_str = f"googi_live_{raw_secret}"
+    api_key_str = f"quorum_live_{raw_secret}"
     hashed_key = hashlib.sha256(api_key_str.encode("utf-8")).hexdigest()
 
     expires_at = None
@@ -435,7 +463,7 @@ def create_api_key(
     db_key = ApiKey(
         name=key_data.name,
         hashed_key=hashed_key,
-        prefix="googi_live_" + raw_secret[:6] + "..." + raw_secret[-4:],
+        prefix="quorum_live_" + raw_secret[:6] + "..." + raw_secret[-4:],
         user_id=current_user.id,
         expires_at=expires_at,
         is_active=True
@@ -476,3 +504,184 @@ def revoke_api_key(
     db.delete(db_key)
     db.commit()
     return None
+
+
+# ─── Account self-service ───────────────────────────────────────────────────
+
+class ProfileUpdate(BaseModel):
+    full_name: str | None = None
+    email: EmailStr | None = None
+
+
+class PasswordChange(BaseModel):
+    current_password: str
+    new_password: str
+
+
+@router.patch("/me", response_model=UserResponse)
+def update_me(
+    data: ProfileUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    if data.email and data.email != current_user.email:
+        if db.query(User).filter(User.email == data.email, User.id != current_user.id).first():
+            raise HTTPException(status_code=400, detail="A user with this email address already exists.")
+        current_user.email = data.email
+    if data.full_name:
+        current_user.full_name = data.full_name.strip()
+    db.commit()
+    db.refresh(current_user)
+    return current_user
+
+
+@router.post("/me/password")
+@limiter.limit("5/minute")
+def change_my_password(
+    request: Request,
+    data: PasswordChange,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    if not verify_password(data.current_password, current_user.hashed_password):
+        raise HTTPException(status_code=400, detail="Current password is incorrect.")
+    ok, msg = validate_password_strength(data.new_password)
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    current_user.hashed_password = get_password_hash(data.new_password)
+    current_user.token_version = (getattr(current_user, "token_version", 1) or 1) + 1
+    db.commit()
+    return {"detail": "Password updated. All other sessions were signed out."}
+
+
+# ─── Team management (ADMIN only) ───────────────────────────────────────────
+
+_admin_only = RoleChecker([UserRole.ADMIN])
+
+
+def _team_query(db: Session, admin: User):
+    q = db.query(User)
+    if admin.organization_id:
+        q = q.filter(User.organization_id == admin.organization_id)
+    return q
+
+
+@router.get("/users", response_model=list[UserResponse])
+def list_team_users(db: Session = Depends(get_db), admin: User = Depends(_admin_only)):
+    return _team_query(db, admin).order_by(User.created_at.asc()).all()
+
+
+@router.patch("/users/{user_id}/role", response_model=UserResponse)
+def update_team_user_role(
+    user_id: UUID,
+    body: UserRoleUpdate,
+    db: Session = Depends(get_db),
+    admin: User = Depends(_admin_only),
+):
+    target = _team_query(db, admin).filter(User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+    if target.id == admin.id and body.role != UserRole.ADMIN:
+        raise HTTPException(status_code=400, detail="You cannot demote yourself.")
+    target.role = body.role
+    target.token_version = (target.token_version or 1) + 1  # force re-login with new privileges
+    db.commit()
+    db.refresh(target)
+    return target
+
+
+@router.delete("/users/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_team_user(
+    user_id: UUID,
+    db: Session = Depends(get_db),
+    admin: User = Depends(_admin_only),
+):
+    target = _team_query(db, admin).filter(User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+    if target.id == admin.id:
+        raise HTTPException(status_code=400, detail="You cannot delete yourself.")
+    if target.profile:
+        db.delete(target.profile)
+    db.delete(target)
+    db.commit()
+    return None
+
+
+# ─── Two-factor authentication (TOTP) ───────────────────────────────────────
+
+class TotpCode(BaseModel):
+    totp_code: str
+
+
+def _verify_totp(user: User, code: str) -> bool:
+    import pyotp
+
+    if not user.totp_secret or not code:
+        return False
+    return bool(pyotp.TOTP(user.totp_secret).verify(code.strip(), valid_window=1))
+
+
+@router.post("/2fa/setup")
+def setup_2fa(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    import base64
+    import io
+
+    import pyotp
+    import qrcode
+
+    if current_user.totp_enabled:
+        raise HTTPException(status_code=400, detail="2FA is already enabled. Disable it first to re-enroll.")
+    secret = pyotp.random_base32()
+    current_user.totp_secret = secret  # not active until /2fa/verify succeeds
+    db.commit()
+
+    uri = pyotp.TOTP(secret).provisioning_uri(name=current_user.email, issuer_name="Quorum")
+    buf = io.BytesIO()
+    qrcode.make(uri).save(buf, format="PNG")
+    return {
+        "secret": secret,
+        "qr_code_uri": uri,
+        "qr_code_image": "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode(),
+        "message": "Scan the QR code, then confirm with a 6-digit code.",
+    }
+
+
+@router.post("/2fa/verify")
+@limiter.limit("10/minute")
+def verify_2fa(
+    request: Request,
+    body: TotpCode,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    if not current_user.totp_secret:
+        raise HTTPException(status_code=400, detail="Run 2FA setup first.")
+    if not _verify_totp(current_user, body.totp_code):
+        raise HTTPException(status_code=400, detail="Invalid 2FA code")
+    current_user.totp_enabled = True
+    db.commit()
+    return {"message": "2FA enabled", "totp_enabled": True}
+
+
+@router.post("/2fa/disable")
+@limiter.limit("10/minute")
+def disable_2fa(
+    request: Request,
+    body: TotpCode,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    if not current_user.totp_enabled or not _verify_totp(current_user, body.totp_code):
+        raise HTTPException(status_code=400, detail="Invalid 2FA code")
+    current_user.totp_enabled = False
+    current_user.totp_secret = None
+    db.commit()
+    return {"message": "2FA disabled", "totp_enabled": False}
+
+
+@router.post("/2fa/validate")
+@limiter.limit("10/minute")
+def validate_2fa(request: Request, body: TotpCode, current_user: User = Depends(get_current_user)):
+    ok = _verify_totp(current_user, body.totp_code)
+    return {"valid": ok, "message": "Code accepted" if ok else "Invalid code"}

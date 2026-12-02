@@ -11,7 +11,7 @@ export const SseStatusPill: React.FC = () => {
     let isMounted = true;
     const probe = async () => {
       try {
-        const apiUrl = getApiBaseUrl() || "https://quorum-backend-dvwv.onrender.com";
+        const apiUrl = getApiBaseUrl();
         const start = Date.now();
         const res = await fetch(`${apiUrl}/health/live`, { signal: AbortSignal.timeout(3000) });
         if (res.ok && isMounted) {

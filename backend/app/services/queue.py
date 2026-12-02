@@ -26,6 +26,18 @@ def register_local_crawl_worker_callback(callback):
     global _local_crawl_worker_callback
     _local_crawl_worker_callback = callback
 
+class BrokerNotConfigured(ConnectionError):
+    """No RabbitMQ/CloudAMQP endpoint is configured: run work in-process instead of waiting on a timeout."""
+
+
+def _require_broker() -> None:
+    import os
+
+    if settings.CLOUDAMQP_URL or os.getenv("RABBITMQ_HOST"):
+        return
+    raise BrokerNotConfigured("no message broker configured (set CLOUDAMQP_URL or RABBITMQ_HOST)")
+
+
 def get_rabbitmq_connection():
     url = settings.CLOUDAMQP_URL
     if url and "<" not in url and ">" not in url:
@@ -54,6 +66,7 @@ def publish_document_event(event_type: str, document_id: str):
     message = json.dumps(payload)
 
     try:
+        _require_broker()
         connection = get_rabbitmq_connection()
         channel = connection.channel()
 
@@ -84,9 +97,9 @@ def publish_document_event(event_type: str, document_id: str):
         logger.info(f"Published event '{event_type}' for document {document_id} to RabbitMQ")
 
     except Exception as e:
-        logger.warning(
-            f"RabbitMQ is unavailable (Connection failed: {str(e)}). "
-            f"Falling back to local in-process thread execution for event '{event_type}' on document {document_id}."
+        log = logger.info if isinstance(e, BrokerNotConfigured) else logger.warning
+        log(
+            f"Processing in-process ({str(e)}) for event '{event_type}' on document {document_id}."
         )
 
         # Trigger local thread worker fallback if registered
@@ -121,6 +134,7 @@ def publish_crawl_task(url: str, max_depth: int = 2):
     message = json.dumps(payload)
 
     try:
+        _require_broker()
         connection = get_rabbitmq_connection()
         channel = connection.channel()
 

@@ -6,6 +6,7 @@ from app.models.auth import Organization, OrganizationMember, RefreshSession, Us
 from app.models.bookmark import Bookmark
 from app.models.comment import Comment
 from app.models.document import (
+    DocumentFile,
     Document,
     DocumentCategory,
     DocumentStatus,
@@ -22,6 +23,7 @@ from app.models.user_profile import UserProfile
 from app.models.webhook import WebhookConfig, WebhookLog
 
 __all__ = [
+    "DocumentFile",
     "Base",
     "AuditLog",
     "User",

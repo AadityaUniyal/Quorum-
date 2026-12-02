@@ -10,9 +10,9 @@ class RescueHandler(BaseHTTPRequestHandler):
     err_text = ""
 
     def do_GET(self):
-        self.send_response(200)
+        # 503 so platform health checks FAIL instead of marking a broken boot as healthy
+        self.send_response(503)
         self.send_header("Content-Type", "text/plain")
-        self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
         response = f"QUORUM RESCUE DIAGNOSTICS ACTIVE\n\nFATAL EXCEPTION DURING BOOT:\n{RescueHandler.err_text}\n"
         self.wfile.write(response.encode("utf-8"))
@@ -22,6 +22,15 @@ class RescueHandler(BaseHTTPRequestHandler):
 
 
 try:
+    # Apply schema migrations (Alembic) before serving. Skipped for SQLite/dev or RUN_MIGRATIONS=0.
+    if os.environ.get("RUN_MIGRATIONS", "1") == "1" and not os.environ.get("DATABASE_URL", "sqlite").startswith("sqlite"):
+        print("=== [QUORUM BOOT] Running alembic upgrade head ===", flush=True)
+        from alembic import command
+        from alembic.config import Config
+
+        command.upgrade(Config("alembic.ini"), "head")
+        print("=== [QUORUM BOOT] Migrations up to date ===", flush=True)
+
     print("=== [QUORUM BOOT] Importing app.main ===", flush=True)
     import app.main  # noqa: F401
     print("=== [QUORUM BOOT] app.main imported successfully! Launching Uvicorn ===", flush=True)

@@ -1,5 +1,5 @@
 """
-OOP Domain and Orchestration Layer for DocIntel AI
+OOP Domain and Orchestration Layer for Quorum
 """
 
 from app.domain.aggregate import DocumentAggregate

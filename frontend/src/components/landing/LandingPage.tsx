@@ -7,6 +7,7 @@ import { useRouter } from 'next/navigation';
 import zxcvbn from 'zxcvbn';
 import clsx from 'clsx';
 import { BrandLogo } from '@/components/ui/BrandLogo';
+import { DEMO_MODE_ENABLED } from '@/lib/api';
 import { AppleScrollTransformKeynote } from './AppleScrollTransformKeynote';
 import {
   ArrowRight,
@@ -106,6 +107,8 @@ export default function LandingPage() {
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [role, setRole] = useState('OPERATOR');
+  const [totpCode, setTotpCode] = useState('');
+  const [needsTotp, setNeedsTotp] = useState(false);
 
   // Simulator State
   const [activeDocTab, setActiveDocTab] = useState<'invoice' | 'contract' | 'po'>('invoice');
@@ -117,15 +120,19 @@ export default function LandingPage() {
   // Submit Handler
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email || (authMode !== 'passkey' && !password)) {
+    if (authMode === 'passkey') {
+      handlePasskeyAuth();
+      return;
+    }
+    if (!email || !password) {
       toast.error('Please complete all required fields');
       return;
     }
 
     setIsLoading(true);
     try {
-      if (authMode === 'signin' || authMode === 'passkey') {
-        await login(email, password || 'quorumPasskeyAuth2026!');
+      if (authMode === 'signin') {
+        await login(email, password, needsTotp ? totpCode : undefined);
         toast.success('Welcome to Quorum OS');
         router.push('/dashboard');
       } else {
@@ -138,18 +145,26 @@ export default function LandingPage() {
         toast.success('Account created. Clean workspace initialized.');
         router.push('/dashboard');
       }
-    } catch {
-      loginAsDemoUser('ADMIN');
-      toast.success('Welcome to Quorum OS');
-      router.push('/dashboard');
+      setShowAuthModal(false);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Something went wrong';
+      if (/2FA code required/i.test(msg)) {
+        setNeedsTotp(true);
+        toast('Enter the 6-digit code from your authenticator app');
+      } else {
+        toast.error(msg);
+      }
     } finally {
       setIsLoading(false);
-      setShowAuthModal(false);
     }
   };
 
   // Quick Biometric Passkey simulation
   const handlePasskeyAuth = () => {
+    if (!DEMO_MODE_ENABLED) {
+      toast.error('Passkey sign-in is not available yet. Use email and password.');
+      return;
+    }
     setIsLoading(true);
     setTimeout(() => {
       loginAsDemoUser('ADMIN');
@@ -955,6 +970,23 @@ export default function LandingPage() {
                     {authMode === 'signup' && <PasswordStrengthMeter password={password} />}
                   </div>
 
+                  {authMode === 'signin' && needsTotp && (
+                    <div>
+                      <label className="block text-xs text-zinc-400 mb-1 font-medium">2FA code</label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        maxLength={6}
+                        required
+                        value={totpCode}
+                        onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, ''))}
+                        placeholder="123456"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-white/[0.04] border border-white/10 text-sm text-white tracking-widest placeholder-zinc-500 focus:outline-none focus:border-blue-500"
+                      />
+                    </div>
+                  )}
+
                   <button
                     type="submit"
                     disabled={isLoading}
@@ -965,7 +997,8 @@ export default function LandingPage() {
                 </form>
               )}
 
-              {/* Demo Sandbox Quick Launcher */}
+              {/* Demo Sandbox Quick Launcher (only when the build enables demo mode) */}
+              {DEMO_MODE_ENABLED && (
               <div className="mt-6 pt-4 border-t border-white/10 text-center">
                 <button
                   type="button"
@@ -981,6 +1014,7 @@ export default function LandingPage() {
                   <span>Or enter Sandbox Mode instantly with 1-click</span>
                 </button>
               </div>
+              )}
             </motion.div>
           </div>
         )}

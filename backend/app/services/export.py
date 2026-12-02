@@ -134,7 +134,7 @@ class NumberedCanvas(canvas.Canvas):
         self.setFillColor(colors.HexColor("#64748b"))
 
         # Footer text
-        footer_text = f"DocIntel AI Search Export  |  Page {self._pageNumber} of {page_count}"
+        footer_text = f"Quorum Search Export  |  Page {self._pageNumber} of {page_count}"
         self.drawRightString(letter[0] - 36, 20, footer_text)
         self.drawString(36, 20, f"Generated on {datetime.now(UTC).strftime('%Y-%m-%d %H:%M:%S UTC')}")
 
@@ -214,7 +214,7 @@ def export_to_pdf(results: list[dict[str, Any]], query: str | None = None) -> by
     story = []
 
     # Title & Document Header
-    story.append(Paragraph("DocIntel AI — Search Results Report", title_style))
+    story.append(Paragraph("Quorum — Search Results Report", title_style))
 
     escaped_query = html.escape(query) if query else ""
     query_str = f'<b>Query:</b> "{escaped_query}"' if query else '<b>Query:</b> <i>[All Documents]</i>'
@@ -351,7 +351,7 @@ def export_to_quickbooks(doc: Any) -> dict[str, Any]:
             "DueDate": due_date,
             "DocNumber": inv_num,
             "TotalAmt": total_clean,
-            "PrivateNote": f"Processed via DocIntel AI Multi-Agent Consensus (Score: {doc.consensus_score or 1.0:.2f})",
+            "PrivateNote": f"Processed via Quorum Multi-Agent Consensus (Score: {doc.consensus_score or 1.0:.2f})",
             "Line": lines
         },
         "DocIntelMetadata": {
@@ -455,7 +455,7 @@ def export_to_sap(doc: Any) -> str:
         "",
         "",
         "",
-        f"DocIntel AI Consensus {doc.consensus_score or 1.0:.2f}"
+        f"Quorum Consensus {doc.consensus_score or 1.0:.2f}"
     ])
 
     # Debit Lines (Expense Items)

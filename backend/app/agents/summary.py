@@ -66,6 +66,18 @@ Rules:
     return " ".join(sentences[:3])
 
 
+_SYMBOLS = {"USD": "$", "EUR": "€", "GBP": "£", "INR": "₹", "JPY": "¥"}
+
+
+def _money(fields: dict, key: str) -> str:
+    val = fields.get(key)
+    if val in (None, "", "N/A"):
+        return "not stated"
+    cur = str(fields.get("currency") or "")
+    sym = _SYMBOLS.get(cur)
+    return f"{sym}{val}" if sym else f"{val} {cur}".strip()
+
+
 def _heuristic_summary(ocr_text: str, category: str, extracted_fields: dict) -> str:
     """Deterministic fallback: build a summary from extracted field values."""
     cat = category.replace("_", " ").title()
@@ -77,13 +89,14 @@ def _heuristic_summary(ocr_text: str, category: str, extracted_fields: dict) -> 
             f"(#{extracted_fields.get('invoice_number', 'N/A')}) "
             f"dated {extracted_fields.get('invoice_date', 'an unspecified date')}."
         )
-        s2 = (
-            f"The total amount due is "
-            f"${extracted_fields.get('total_amount', '0.00')}, "
-            f"comprising a subtotal of ${extracted_fields.get('subtotal', '0.00')}, "
-            f"tax of ${extracted_fields.get('tax', '0.00')}, "
-            f"and shipping of ${extracted_fields.get('shipping', '0.00')}."
-        )
+        parts = [f"total {_money(extracted_fields, 'total_amount')}"]
+        for label, key in (("subtotal", "subtotal"), ("tax", "tax"), ("shipping", "shipping"), ("discount", "discount")):
+            if extracted_fields.get(key) not in (None, "", "N/A"):
+                parts.append(f"{label} {_money(extracted_fields, key)}")
+        s2 = "Amounts: " + ", ".join(parts) + "."
+        due = extracted_fields.get("due_date")
+        if due and due != "N/A":
+            s2 += f" Payment is due {due}."
     elif category == "CONTRACT":
         s1 = (
             f"This is a contract between "
@@ -119,11 +132,5 @@ def _heuristic_summary(ocr_text: str, category: str, extracted_fields: dict) -> 
         s1 = f"This is a {cat} document titled '{extracted_fields.get('document_title', 'Untitled')}'."
         s2 = f"It was processed on {extracted_fields.get('extracted_date', 'an unspecified date')}."
 
-    # Sentence 3: flag any N/A fields
-    na_fields = [k for k, v in extracted_fields.items() if str(v).strip() in ("N/A", "0", "0.00", "")]
-    if na_fields:
-        s3 = f"Note: the following fields could not be extracted and require manual review: {', '.join(na_fields[:4])}."
-    else:
-        s3 = "All key fields were successfully extracted and passed automated validation."
-
-    return f"{s1} {s2} {s3}"
+    # The verification verdict is appended by the consensus engine once checks have actually run.
+    return f"{s1} {s2}".strip()

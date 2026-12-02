@@ -16,6 +16,7 @@ class UserCreate(BaseModel):
 class UserLogin(BaseModel):
     email: EmailStr
     password: str
+    totp_code: str | None = None
 
 
 class UserResponse(BaseModel):

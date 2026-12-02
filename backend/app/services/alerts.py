@@ -15,11 +15,13 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from app.models.auth import User
 from app.models.document import Document, DocumentStatus, ExtractedField, FieldValidationStatus
 from app.models.notification import Notification
+from app.services.auth_access import filter_documents_for_user
 
 
-def evaluate_dynamic_alerts(db: Session, organization_id: str | None = None) -> list[dict[str, Any]]:
+def evaluate_dynamic_alerts(db: Session, user: User) -> list[dict[str, Any]]:
     """
     Scans recent documents in Neon Postgres to discover financial variances,
     low confidence extractions, and duplicate invoice anomalies.
@@ -27,11 +29,13 @@ def evaluate_dynamic_alerts(db: Session, organization_id: str | None = None) -> 
     """
     alerts: list[dict[str, Any]] = []
     now = datetime.now(UTC)
+    visible_doc_ids = filter_documents_for_user(db.query(Document.id), user).subquery()
 
     # 1. Flagged Line Item / Price Variance Alerts
     flagged_fields = db.query(ExtractedField).filter(
-        ExtractedField.validation_status == FieldValidationStatus.FLAGGED
-    ).order_by(ExtractedField.created_at.desc()).limit(15).all()
+        ExtractedField.validation_status == FieldValidationStatus.FLAGGED,
+        ExtractedField.document_id.in_(db.query(visible_doc_ids.c.id)),
+    ).order_by(ExtractedField.verified_at.desc().nullslast()).limit(15).all()
 
     for field in flagged_fields:
         doc = field.document
@@ -41,15 +45,15 @@ def evaluate_dynamic_alerts(db: Session, organization_id: str | None = None) -> 
             "id": f"field-{field.id}",
             "severity": "warning",
             "type": "PRICE_VARIANCE",
-            "title": f"Variance Flag: {field.field_name}",
-            "message": f"Document '{doc.filename}' has flagged field '{field.field_name}' with value '{field.field_value}'.",
+            "title": f"Variance Flag: {field.field_key}",
+            "message": f"Document '{doc.filename}' has flagged field '{field.field_key}' with value '{field.consensus_value or field.extracted_value}'.",
             "document_id": str(doc.id),
             "vendor_name": doc.vendor_name or "Unknown Vendor",
-            "timestamp": field.created_at.isoformat() if field.created_at else now.isoformat()
+            "timestamp": doc.created_at.isoformat() if doc.created_at else now.isoformat()
         })
 
     # 2. Low Consensus / High Discrepancy Invoices (< 80% consensus)
-    low_consensus_docs = db.query(Document).filter(
+    low_consensus_docs = filter_documents_for_user(db.query(Document), user).filter(
         Document.consensus_score.isnot(None),
         Document.consensus_score < 0.80,
         Document.status != DocumentStatus.FAILED
@@ -68,7 +72,7 @@ def evaluate_dynamic_alerts(db: Session, organization_id: str | None = None) -> 
         })
 
     # 3. High Spend Invoice Anomaly Alert (> $10,000 threshold check)
-    large_invoices = db.query(Document).filter(
+    large_invoices = filter_documents_for_user(db.query(Document), user).filter(
         Document.total_amount.isnot(None),
         Document.total_amount >= 10000.00
     ).order_by(Document.created_at.desc()).limit(5).all()
@@ -87,12 +91,14 @@ def evaluate_dynamic_alerts(db: Session, organization_id: str | None = None) -> 
 
     # Deduplicate and sync to Notification table if not existing
     for alert in alerts[:10]:
-        existing = db.query(Notification).filter(Notification.title == alert["title"]).first()
+        existing = db.query(Notification).filter(
+            Notification.user_id == user.id, Notification.title == alert["title"]
+        ).first()
         if not existing:
             new_notif = Notification(
+                user_id=user.id,
                 title=alert["title"],
                 message=alert["message"],
-                type=alert["severity"],
                 is_read=False
             )
             db.add(new_notif)

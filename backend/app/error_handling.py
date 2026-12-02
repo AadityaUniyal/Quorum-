@@ -28,7 +28,7 @@ def init_sentry():
             traces_sample_rate=0.2 if not settings.DEBUG else 1.0,
             profiles_sample_rate=0.1,
             environment="development" if settings.DEBUG else "production",
-            release="googi@1.0.0",
+            release="quorum@1.0.0",
             integrations=[
                 FastApiIntegration(transaction_style="endpoint"),
                 SqlalchemyIntegration(),

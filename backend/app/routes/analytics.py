@@ -33,7 +33,7 @@ def get_platform_kpis(
     avg_score_query = filter_documents_for_user(
         db.query(func.avg(Document.consensus_score)), current_user
     ).filter(Document.consensus_score.isnot(None)).scalar()
-    avg_accuracy = round(float(avg_score_query) * 100, 2) if avg_score_query is not None else 100.0
+    avg_accuracy = round(float(avg_score_query) * 100, 2) if avg_score_query is not None else 0.0
 
     # Human intervention rate
     review_rate = round((review_docs / total_docs) * 100, 2) if total_docs > 0 else 0.0
@@ -86,8 +86,8 @@ def get_chart_data(
     now = datetime.now(UTC)
     for i in range(6, -1, -1):
         target_date = now - timedelta(days=i)
-        start_day = datetime(target_date.year, target_date.month, target_date.day, 0, 0, 0, tzinfo=UTC)
-        end_day = datetime(target_date.year, target_date.month, target_date.day, 23, 59, 59, tzinfo=UTC)
+        start_day = datetime(target_date.year, target_date.month, target_date.day, 0, 0, 0)
+        end_day = datetime(target_date.year, target_date.month, target_date.day, 23, 59, 59)
 
         count = base_query.filter(
             Document.created_at >= start_day,
@@ -198,8 +198,8 @@ def get_search_stats(
     now = datetime.now(UTC)
     for i in range(6, -1, -1):
         day = now - timedelta(days=i)
-        start = datetime(day.year, day.month, day.day, 0, 0, 0, tzinfo=UTC)
-        end = datetime(day.year, day.month, day.day, 23, 59, 59, tzinfo=UTC)
+        start = datetime(day.year, day.month, day.day, 0, 0, 0)
+        end = datetime(day.year, day.month, day.day, 23, 59, 59)
         cnt = db.query(SearchLog).filter(
             SearchLog.created_at >= start, SearchLog.created_at <= end
         ).count()
@@ -271,7 +271,7 @@ def get_finops_analytics(
     Returns LLM FinOps token usage, model allocations, and estimated USD cost metering.
     """
     from app.services.finops import get_finops_summary
-    return get_finops_summary(db, current_user.organization_id)
+    return get_finops_summary(db, current_user)
 
 
 # ─── Quorum Neon Postgres Analytics Aggregations ────────────────────────────
@@ -387,6 +387,6 @@ def get_dynamic_alerts(
     Returns real-time dynamic alerts computed live from Neon Postgres data.
     """
     from app.services.alerts import evaluate_dynamic_alerts
-    return evaluate_dynamic_alerts(db, current_user.organization_id)
+    return evaluate_dynamic_alerts(db, current_user)
 
 

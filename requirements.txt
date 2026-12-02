@@ -68,3 +68,5 @@ pytest-cov>=5.0.0
 pytest-asyncio>=0.23.0
 respx>=0.21.0
 ruff>=0.4.0
+
+pypdfium2>=4.30.0

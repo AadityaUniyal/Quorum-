@@ -1,0 +1,112 @@
+"""
+End-to-end extraction quality tests: PDF -> layout text -> fields -> consensus verdict.
+
+The fixtures have known ground truth, so these double as a (small, synthetic) accuracy benchmark and as
+guards against the failure that motivated them: a garbage extraction being auto-approved.
+"""
+
+import asyncio
+from pathlib import Path
+
+import pytest
+from invoice_fixtures import ALL
+
+from app.agents.consensus import run_agent_consensus
+from app.models.document import DocumentCategory
+from app.services.invoice_parser import extract_invoice_fields, parse_amount, parse_date
+from app.services.ocr import OCRError, perform_ocr
+
+COMPARED = ("invoice_number", "vendor_name", "invoice_date", "due_date", "subtotal", "tax", "total_amount", "currency")
+
+
+@pytest.mark.parametrize("layout", list(ALL))
+def test_fields_extracted_exactly(layout, tmp_path):
+    truth = ALL[layout](tmp_path / "inv.pdf")
+    text = perform_ocr(str(tmp_path / "inv.pdf"), "inv.pdf", "PDF")
+    got = extract_invoice_fields(text)
+    wrong = {k: (truth[k], got.get(k)) for k in COMPARED if k in truth and got.get(k) != truth[k]}
+    assert not wrong, wrong
+    assert len(got["line_items"]) == truth["n_items"]
+
+
+@pytest.mark.parametrize("layout", list(ALL))
+def test_clean_invoices_are_auto_verifiable(layout, tmp_path):
+    ALL[layout](tmp_path / "inv.pdf")
+    text = perform_ocr(str(tmp_path / "inv.pdf"), "inv.pdf", "PDF")
+    result = asyncio.run(run_agent_consensus(text, DocumentCategory.INVOICE))
+    flagged = [f["field_key"] for f in result["fields"] if f["validation_status"] != "VALID"]
+    assert not flagged, flagged
+    assert result["overall_score"] >= 0.85
+    assert (result["smt_verification"] or {}).get("status") in ("SAT", None)
+
+
+def test_wrong_total_is_caught(tmp_path):
+    from app.routes.benchmarks import _tamper_total
+
+    truth = ALL["modern"](tmp_path / "inv.pdf")
+    clean = perform_ocr(str(tmp_path / "inv.pdf"), "inv.pdf", "PDF")
+    text = _tamper_total(clean, truth["total_amount"])
+    assert text != clean  # the corruption really happened
+    result = asyncio.run(run_agent_consensus(text, DocumentCategory.INVOICE))
+    assert result["overall_score"] < 0.6
+    assert any(f["validation_status"] != "VALID" for f in result["fields"])
+
+
+def test_garbage_extraction_is_never_approved():
+    """Regression: invoice_number='PAYMENT', vendor='$2,500.00', total=0.00 used to score 99%."""
+    text = "INVOICE NUMBER: PAYMENT TERMS:\n$2,500.00\n0.00"
+    result = asyncio.run(run_agent_consensus(text, DocumentCategory.INVOICE))
+    assert result["overall_score"] <= 0.6
+    flagged = {f["field_key"] for f in result["fields"] if f["validation_status"] != "VALID"}
+    assert {"invoice_number", "vendor_name", "total_amount"} <= flagged
+
+
+def test_offpage_invisible_text_is_ignored():
+    """The shipped sample has its totals positioned off-page (invisible to a human); we must not read them."""
+    sample = Path(__file__).resolve().parents[2] / ".." / "test_documents" / "APEX_ACQUISITIONS_INV_2026_8892.pdf"
+    if not sample.exists():
+        pytest.skip("sample document not present")
+    text = perform_ocr(str(sample), sample.name, "PDF")
+    got = extract_invoice_fields(text)
+    assert got["vendor_name"] == "APEX TECHNOLOGIES GLOBAL LTD."
+    assert got["total_amount"] is None  # nothing visible to read -> must go to a human, not be invented
+
+
+def test_unreadable_files_fail_loudly(tmp_path):
+    p = tmp_path / "blank.pdf"
+    from reportlab.pdfgen import canvas
+
+    c = canvas.Canvas(str(p))
+    c.showPage()
+    c.save()
+    with pytest.raises(OCRError):
+        perform_ocr(str(p), "blank.pdf", "PDF")
+
+
+def test_amount_and_date_parsing_edge_cases():
+    assert str(parse_amount("1.234,50 €")) == "1234.50"
+    assert str(parse_amount("-$1,200.00")) == "-1200.00"
+    assert str(parse_amount("(1,200.00)")) == "-1200.00"
+    assert str(parse_amount("Rs. 79,600.00")) == "79600.00"
+    assert parse_amount("PAYMENT") is None
+    assert parse_date("15.03.2026") == "2026-03-15"
+    assert parse_date("12 March 2026") == "2026-03-12"
+    assert parse_date("03/04/2026") is None  # ambiguous: leave it to a human
+
+
+def test_docx_invoice_is_readable(tmp_path):
+    import zipfile
+
+    ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    paras = ["ACME SUPPLIES LLC", "Invoice No: AC-2026-0042", "Invoice Date: 2026-05-04"]
+    rows = [("Subtotal:", "$1,000.00"), ("Tax (10%):", "$100.00"), ("TOTAL DUE:", "$1,100.00")]
+    body = "".join(f"<w:p><w:r><w:t>{p}</w:t></w:r></w:p>" for p in paras)
+    body += "<w:tbl>" + "".join(
+        "<w:tr>" + "".join(f"<w:tc><w:p><w:r><w:t>{c}</w:t></w:r></w:p></w:tc>" for c in r) + "</w:tr>" for r in rows
+    ) + "</w:tbl>"
+    path = tmp_path / "inv.docx"
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("word/document.xml", f'<w:document xmlns:w="{ns}"><w:body>{body}</w:body></w:document>')
+    got = extract_invoice_fields(perform_ocr(str(path), "inv.docx", "DOCX"))
+    assert (got["invoice_number"], got["vendor_name"], got["total_amount"], got["tax"]) == \
+        ("AC-2026-0042", "ACME SUPPLIES LLC", "1100.00", "100.00")

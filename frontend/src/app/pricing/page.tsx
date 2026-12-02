@@ -21,6 +21,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { BrandLogo } from '@/components/ui/BrandLogo';
 import { useAuthStore } from '@/stores/auth';
+import { DEMO_MODE_ENABLED } from '@/lib/api';
 import { toast } from 'react-hot-toast';
 
 const plans = [
@@ -136,7 +137,13 @@ export default function PricingPage() {
       setIsProcessing(false);
       setShowCheckoutModal(false);
       if (!user) {
-        loginAsDemoUser('ADMIN');
+        if (DEMO_MODE_ENABLED) {
+          loginAsDemoUser('ADMIN');
+        } else {
+          toast('Billing is not enabled yet. Create a free account to get started.');
+          router.push('/');
+          return;
+        }
       }
       toast.success(`Welcome to Quorum ${selectedPlan?.name}! Clean workspace active.`);
       router.push('/dashboard');

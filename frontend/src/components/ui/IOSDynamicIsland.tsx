@@ -118,7 +118,7 @@ export const IOSDynamicIsland: React.FC = () => {
 
             <div className="flex items-center gap-2 font-mono text-[10px] text-zinc-400">
               <span className="px-1.5 py-0.2 rounded-full bg-white/10 text-emerald-300">
-                {kpis?.average_accuracy ? `${kpis.average_accuracy.toFixed(1)}%` : '99.8%'}
+                {kpis && kpis.total_documents > 0 ? `${kpis.average_accuracy.toFixed(1)}%` : '—'}
               </span>
               <span className="text-zinc-600">|</span>
               <span className="text-blue-400">{kpis?.total_documents || 0} docs</span>
@@ -168,12 +168,14 @@ export const IOSDynamicIsland: React.FC = () => {
                 <div className="flex items-center justify-between text-[10px] text-zinc-400 mb-1">
                   <span className="flex items-center gap-1 font-medium">
                     <Activity className="w-3 h-3 text-emerald-400" />
-                    Extraction Accuracy
+                    Avg. Confidence
                   </span>
-                  <span className="font-mono text-emerald-400 font-semibold">99.8%</span>
+                  <span className="font-mono text-emerald-400 font-semibold">
+                    {kpis && kpis.total_documents > 0 ? `${kpis.average_accuracy.toFixed(1)}%` : '—'}
+                  </span>
                 </div>
                 <div className="w-full bg-white/10 h-1.5 rounded-full overflow-hidden">
-                  <div className="bg-emerald-400 h-full rounded-full w-[99.8%]" />
+                  <div className="bg-emerald-400 h-full rounded-full" style={{ width: `${kpis && kpis.total_documents > 0 ? Math.min(100, kpis.average_accuracy) : 0}%` }} />
                 </div>
               </div>
 
@@ -184,11 +186,11 @@ export const IOSDynamicIsland: React.FC = () => {
                     Engine Latency
                   </span>
                   <span className="font-mono text-blue-400 font-semibold">
-                    {kpis?.average_processing_time_seconds ? `${kpis.average_processing_time_seconds.toFixed(1)}s` : '1.2s'}
+                    {kpis?.average_processing_time_seconds ? `${kpis.average_processing_time_seconds.toFixed(1)}s` : '—'}
                   </span>
                 </div>
                 <div className="w-full bg-white/10 h-1.5 rounded-full overflow-hidden">
-                  <div className="bg-blue-400 h-full rounded-full w-[75%]" />
+                  <div className="bg-blue-400 h-full rounded-full" style={{ width: `${Math.min(100, (kpis?.average_processing_time_seconds ?? 0) * 10)}%` }} />
                 </div>
               </div>
             </div>

@@ -2,31 +2,9 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
   "outputDirectory": ".next",
-  "installCommand": "npm install",
+  "installCommand": "npm ci",
   "buildCommand": "npm run build",
   "devCommand": "npm run dev",
-  "rewrites": [
-    {
-      "source": "/api/streaming/:path*",
-      "destination": "https://docintel-api.onrender.com/api/streaming/:path*"
-    },
-    {
-      "source": "/api/:path*",
-      "destination": "https://docintel-api.onrender.com/api/:path*"
-    },
-    {
-      "source": "/health/:path*",
-      "destination": "https://docintel-api.onrender.com/health/:path*"
-    },
-    {
-      "source": "/health",
-      "destination": "https://docintel-api.onrender.com/health"
-    },
-    {
-      "source": "/metrics",
-      "destination": "https://docintel-api.onrender.com/metrics"
-    }
-  ],
   "headers": [
     {
       "source": "/(.*)",
@@ -51,4 +29,3 @@
     }
   ]
 }
-

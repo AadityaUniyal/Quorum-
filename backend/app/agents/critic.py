@@ -1,4 +1,5 @@
 import json
+import re
 import logging
 from typing import Any
 
@@ -63,6 +64,43 @@ async def call_gemini_critic(ocr_text: str, extracted_fields: dict[str, Any]) ->
     return json.loads(clean_text.strip())
 
 
+ID_KEYS = {"invoice_number", "rfq_reference", "certificate_number", "part_number", "po_number"}
+NAME_KEYS = {"vendor_name", "bill_to", "client_name", "contractor_name", "manufacturer"}
+POSITIVE_KEYS = {"total_amount", "subtotal"}
+NON_NEGATIVE_KEYS = {"tax", "shipping", "discount"}
+_NOT_IDS = {"payment", "terms", "invoice", "number", "date", "due", "total", "amount", "bill", "billed", "to", "from",
+            "net", "days", "no", "ref", "reference", "page", "tax", "vat", "subtotal", "n/a", "na", "none"}
+
+
+def plausibility_problem(key: str, val: str) -> str | None:
+    """Type-level sanity check. A value can literally appear in the OCR text and still be the WRONG value
+    (e.g. invoice_number = 'PAYMENT'), so presence alone is never enough."""
+    from app.services.invoice_parser import parse_amount, parse_date
+
+    v = val.strip()
+    if key in ID_KEYS:
+        if not re.search(r"\d", v) or v.lower() in _NOT_IDS or len(v) > 40 or len(v) < 2:
+            return f"'{v}' does not look like an identifier"
+    elif key in NAME_KEYS:
+        letters = len(re.findall(r"[A-Za-z\u00C0-\u024F]", v))
+        if letters < 3 or parse_amount(v) is not None and letters < 3 * 2 or len(v) > 120 or v.lower() in _NOT_IDS:
+            return f"'{v}' does not look like a company/person name"
+        if re.fullmatch(r"[$€£₹¥\s\d.,\-]+", v):
+            return f"'{v}' is an amount, not a name"
+    elif key.endswith("_date") or key == "date":
+        if not (parse_date(v) or re.search(r"\d{4}", v)):
+            return f"'{v}' is not a recognisable date"
+    elif key in POSITIVE_KEYS or key in NON_NEGATIVE_KEYS:
+        amt = parse_amount(v)
+        if amt is None:
+            return f"'{v}' is not a number"
+        if key in POSITIVE_KEYS and amt <= 0:
+            return f"{key} must be greater than zero (found {amt})"
+        if key in NON_NEGATIVE_KEYS and amt < 0:
+            return f"{key} cannot be negative (found {amt})"
+    return None
+
+
 def run_local_critic(ocr_text: str, extracted_fields: dict[str, Any]) -> dict[str, dict[str, Any]]:
     evaluations = {}
     ocr_lower = ocr_text.lower()
@@ -101,6 +139,35 @@ def run_local_critic(ocr_text: str, extracted_fields: dict[str, Any]) -> dict[st
                 "notes": "Field value not found in text or is empty."
             }
             continue
+
+        if key == "currency":  # derived from symbols/codes in the text, not a literal substring
+            evaluations[key] = {"score": 0.95, "notes": f"Currency inferred from document symbols: {val_str}."}
+            continue
+
+        problem = plausibility_problem(key, val_str)
+        if problem:
+            evaluations[key] = {"score": 0.15, "notes": f"Implausible value: {problem}."}
+            continue
+
+        # Dates / amounts are verified semantically (format-independent) against the source text
+        from app.services.invoice_parser import amounts_in, iter_dates, parse_amount, parse_date
+
+        if (key.endswith("_date") or key == "date") and parse_date(val_str):
+            if parse_date(val_str) in iter_dates(ocr_text):
+                evaluations[key] = {"score": 0.97, "notes": f"Verified: date {val_str} found in source."}
+                continue
+        elif key in POSITIVE_KEYS | NON_NEGATIVE_KEYS:
+            amt = parse_amount(val_str)
+            seen = amounts_in(ocr_text)
+            if amt is not None and abs(amt) in seen:
+                evaluations[key] = {"score": 0.97, "notes": f"Verified: amount {val_str} found in source."}
+                continue
+            if amt is not None and key == "tax" and len(seen) <= 400 and any((abs(amt) - a) in seen for a in seen):
+                evaluations[key] = {"score": 0.95, "notes": f"Verified: {val_str} equals the sum of two taxes in the source (e.g. CGST+SGST)."}
+                continue
+            if amt is not None and key in NON_NEGATIVE_KEYS and amt == 0:
+                evaluations[key] = {"score": 0.9, "notes": "Zero/absent adjustment (not stated in the document)."}
+                continue
 
         # Clean currency symbols for presence check
         clean_val = val_str.replace("$", "").replace(",", "").strip()

@@ -78,6 +78,23 @@ const CustomPieTooltip = ({ active, payload }: any) => {
   return null;
 };
 
+/** Audit `details` is a JSON object for most actions; render a short human summary, never the raw object. */
+function formatAuditDetails(details: unknown): string {
+  if (!details) return '';
+  if (typeof details === 'string') return details;
+  if (typeof details !== 'object') return String(details);
+  const d = details as Record<string, unknown>;
+  const parts: string[] = [];
+  if (d.category) parts.push(String(d.category));
+  if (typeof d.consensus_score === 'number') parts.push(`${(d.consensus_score * 100).toFixed(1)}% confidence`);
+  if (d.status) parts.push(String(d.status).replace(/_/g, ' ').toLowerCase());
+  if (typeof d.fields_extracted === 'number') parts.push(`${d.fields_extracted} fields`);
+  if (d.filename) parts.push(String(d.filename));
+  if (d.error) parts.push(String(d.error));
+  if (d.reason) parts.push(String(d.reason));
+  return parts.join(' · ');
+}
+
 export default function DashboardPage() {
   const queryClient = useQueryClient();
   const [timeframe, setTimeframe] = useState<'today' | '7d' | '30d'>('7d');
@@ -173,7 +190,7 @@ export default function DashboardPage() {
               <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
             </span>
             <span className="text-[11px] font-medium text-zinc-300">
-              Cluster: Optimal
+              {kpis ? 'API: Online' : 'API: Connecting…'}
             </span>
           </div>
         </div>
@@ -191,9 +208,9 @@ export default function DashboardPage() {
 
         <div className="lg:col-span-5 p-6 rounded-3xl ios-glass-card flex flex-col justify-between">
           <IOSActivityRings
-            accuracy={kpis?.average_accuracy || 99.8}
-            consensus={98.4}
-            slaSpeed={96.2}
+            accuracy={kpis && kpis.total_documents > 0 ? kpis.average_accuracy : 0}
+            consensus={kpis && kpis.total_documents > 0 ? (kpis.processed_documents / kpis.total_documents) * 100 : 0}
+            slaSpeed={kpis?.human_review_rate ?? 0}
             size={160}
           />
         </div>
@@ -204,8 +221,7 @@ export default function DashboardPage() {
         <KpiCard
           icon={FileText}
           label="Documents Indexed"
-          value={kpis?.total_documents || 0}
-          trend={{ value: 14.8, isPositive: true }}
+          value={kpis?.total_documents || 0}
           accentColor="primary"
           isLoading={kpisLoading}
         />
@@ -214,16 +230,14 @@ export default function DashboardPage() {
           label="OCR Accuracy Score"
           value={kpis?.average_accuracy || 0}
           suffix="%"
-          decimals={1}
-          trend={{ value: 0.9, isPositive: true }}
+          decimals={1}
           accentColor="success"
           isLoading={kpisLoading}
         />
         <KpiCard
           icon={Eye}
           label="Pending Review Queue"
-          value={kpis?.pending_review || 0}
-          trend={{ value: 3.5, isPositive: false }}
+          value={kpis?.pending_review || 0}
           accentColor="warning"
           isLoading={kpisLoading}
         />
@@ -456,7 +470,7 @@ export default function DashboardPage() {
                       {log.action || log.message || 'Verification complete'}
                     </span>
                     <span className="text-[10px] text-zinc-500 font-mono">
-                      {log.details || log.entity_type || 'Document verified by OCR & Reconciliation Agents'}
+                      {formatAuditDetails(log.details) || log.entity_type || 'Document verified by OCR & Reconciliation Agents'}
                     </span>
                   </div>
                 </div>

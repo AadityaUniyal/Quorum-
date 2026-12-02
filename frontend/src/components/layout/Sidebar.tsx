@@ -56,7 +56,7 @@ export const Sidebar: React.FC = () => {
     { label: 'Documents', path: '/documents', icon: FileText },
     { label: 'Review Studio', path: '/review', icon: Eye },
     { label: 'Neural Search', path: '/search', icon: Search },
-    { label: 'Benchmarks', path: '/benchmarks', icon: Award, badge: '99.8%' },
+    { label: 'Benchmarks', path: '/benchmarks', icon: Award },
     { label: 'Web Discovery', path: '/crawl', icon: Globe },
     { label: 'Spend Analytics', path: '/analytics', icon: BarChart3 },
     ...(user?.role === 'ADMIN' ? [{ label: 'Admin Console', path: '/admin', icon: ShieldCheck }] : []),
@@ -116,11 +116,6 @@ export const Sidebar: React.FC = () => {
                   )}
                 </div>
 
-                {sidebarOpen && item.badge && (
-                  <span className="px-1.5 py-0.2 text-[9px] font-mono rounded bg-white/10 text-zinc-300 border border-white/10">
-                    {item.badge}
-                  </span>
-                )}
               </Link>
             );
           })}
