@@ -23,7 +23,7 @@ from app.config import settings
 
 logger = logging.getLogger(__name__)
 
-ALLOWED_EXTENSIONS = {".pdf", ".docx", ".txt", ".png", ".jpg", ".jpeg", ".tiff"}
+ALLOWED_EXTENSIONS = {".pdf", ".docx", ".txt", ".png", ".jpg", ".jpeg", ".tiff", ".tif"}
 MAX_FILE_SIZE = 10 * 1024 * 1024  # 10 MB limit
 
 # Mapping from MIME types to allowed extensions
@@ -33,7 +33,7 @@ _MIME_TO_EXTENSIONS = {
     "text/plain": {".txt"},
     "image/png": {".png"},
     "image/jpeg": {".jpg", ".jpeg"},
-    "image/tiff": {".tiff"},
+    "image/tiff": {".tiff", ".tif"},
 }
 
 # Magic number signatures for manual fallback MIME detection

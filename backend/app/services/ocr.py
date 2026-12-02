@@ -146,7 +146,7 @@ def perform_ocr(file_path: str, filename: str, file_type: str) -> str:
         if len(text.strip()) < 3:
             raise OCRError("The text file is empty.")
         return text
-    if ft in ("PNG", "JPG", "JPEG", "TIFF"):
+    if ft in ("PNG", "JPG", "JPEG", "TIFF", "TIF"):
         return extract_text_from_image(file_path)
     if ft == "PDF":
         return extract_text_from_pdf(file_path)

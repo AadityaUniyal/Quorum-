@@ -396,6 +396,7 @@ export default function LandingPage() {
             <ArrowRight className="h-4 w-4" />
           </button>
 
+{DEMO_MODE_ENABLED && (
           <button
             onClick={handlePasskeyAuth}
             className="flex items-center gap-2 px-5 py-3 rounded-full border border-white/10 bg-zinc-900/50 hover:bg-white/[0.08] text-sm font-medium text-zinc-300 hover:text-white transition-all duration-200 cursor-pointer"
@@ -403,6 +404,7 @@ export default function LandingPage() {
             <Fingerprint className="h-4 w-4 text-blue-400" />
             <span>Instant Passkey Access</span>
           </button>
+          )}
         </motion.div>
 
         {/* Trust Metric Badges */}
@@ -869,7 +871,7 @@ export default function LandingPage() {
               </div>
 
               {/* Segmented Control Switcher */}
-              <div className="p-1 rounded-xl bg-white/[0.04] border border-white/10 grid grid-cols-3 gap-1 mb-6 text-xs font-medium">
+              <div className={clsx("p-1 rounded-xl bg-white/[0.04] border border-white/10 grid gap-1 mb-6 text-xs font-medium", DEMO_MODE_ENABLED ? "grid-cols-3" : "grid-cols-2")}>
                 <button
                   type="button"
                   onClick={() => setAuthMode('signin')}
@@ -890,6 +892,7 @@ export default function LandingPage() {
                 >
                   Sign Up
                 </button>
+                {DEMO_MODE_ENABLED && (
                 <button
                   type="button"
                   onClick={() => setAuthMode('passkey')}
@@ -900,6 +903,7 @@ export default function LandingPage() {
                 >
                   <Fingerprint className="w-3 h-3" /> Passkey
                 </button>
+                )}
               </div>
 
               {/* Form */}

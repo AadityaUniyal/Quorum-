@@ -327,9 +327,49 @@ function appendUserAuditLog(filename: string, action: string, details: Record<st
   saveUserAuditLogs(logs);
 }
 
+// ── Session refresh ─────────────────────────────────────────────────────────
+// Access tokens live 15 minutes; the refresh token (httpOnly cookie, 7 days) renews them. All concurrent
+// 401s in a tab share one refresh call, because refresh tokens are single-use (rotation).
+let refreshInFlight: Promise<boolean> | null = null;
+
+export async function tryRefreshSession(): Promise<boolean> {
+  if (typeof window === "undefined") return false;
+  if (!refreshInFlight) {
+    refreshInFlight = (async () => {
+      try {
+        const stored = localStorage.getItem("doc_intel_refresh_token");
+        const r = await fetch(`${getApiBaseUrl()}/api/auth/refresh`, {
+          method: "POST",
+          credentials: "include",
+          headers: stored ? { "Content-Type": "application/json" } : undefined,
+          body: stored ? JSON.stringify({ refresh_token: stored }) : undefined,
+        });
+        if (!r.ok) return false;
+        const data = await r.json().catch(() => ({}));
+        if (data?.access_token) localStorage.setItem("doc_intel_token", data.access_token);
+        if (data?.refresh_token) localStorage.setItem("doc_intel_refresh_token", data.refresh_token);
+        return true;
+      } catch {
+        return false;
+      } finally {
+        setTimeout(() => { refreshInFlight = null; }, 0);
+      }
+    })();
+  }
+  return refreshInFlight;
+}
+
+function handleSessionExpired(): void {
+  clearLegacyTokens();
+  const publicPaths = ["/", "/pricing"];
+  if (typeof window !== "undefined" && !publicPaths.includes(window.location.pathname)) {
+    window.location.href = "/?session=expired";
+  }
+}
+
 // ── Smart Request Wrapper with Resilient Live + Clean-Slate Engine ──────────
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+async function request<T>(path: string, options: RequestInit = {}, retried = false): Promise<T> {
   const isDemoSession = DEMO_MODE_ENABLED && typeof window !== "undefined" && Boolean(localStorage.getItem("docintel_demo_session"));
 
   const headers = new Headers(options.headers || {});
@@ -360,8 +400,12 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
         const errData = await response.json().catch(() => ({}));
         throw new Error(errData.detail || "Invalid email or password");
       }
-      clearLegacyTokens();
-      throw new Error("Unauthorized");
+      const isAuthCall = /^\/api\/auth\/(login|refresh|register)/.test(path);
+      if (!isAuthCall && !retried && (await tryRefreshSession())) {
+        return request<T>(path, options, true);
+      }
+      if (!isAuthCall) handleSessionExpired();
+      throw new Error("Your session has expired. Please sign in again.");
     }
 
     if (!response.ok) {
@@ -1278,18 +1322,18 @@ export const api = {
       token = legacyToken;
     }
 
-    try {
-      const response = await fetch(`${getApiBaseUrl()}/api/search/export?${params.toString()}`, {
-        headers: {
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
+    const send = () => {
+      const fresh = typeof window !== "undefined" ? localStorage.getItem("doc_intel_token") : null;
+      const auth = fresh || token;
+      return fetch(`${getApiBaseUrl()}/api/search/export?${params.toString()}`, {
+        headers: { ...(auth ? { Authorization: `Bearer ${auth}` } : {}) },
         credentials: "include",
       });
-      if (!response.ok) throw new Error("Export failed");
-      return response.blob();
-    } catch {
-      return new Blob(["Document ID,Filename,Category,Status,Confidence\n"], { type: "text/csv" });
-    }
+    };
+    let response = await send();
+    if (response.status === 401 && (await tryRefreshSession())) response = await send();
+    if (!response.ok) throw new Error(`Export failed (HTTP ${response.status})`);
+    return response.blob();
   },
 
   // Analytics
@@ -1501,10 +1545,13 @@ export const api = {
     history?: { role: string; content: string }[]
   ): Promise<Response> => {
     try {
-      return await fetch(`${getApiBaseUrl()}/api/rag/stream`, {
+      const send = () => fetch(`${getApiBaseUrl()}/api/rag/stream`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
+          ...(typeof window !== "undefined" && localStorage.getItem("doc_intel_token")
+            ? { Authorization: `Bearer ${localStorage.getItem("doc_intel_token")}` }
+            : {}),
         },
         credentials: "include",
         body: JSON.stringify({
@@ -1514,6 +1561,9 @@ export const api = {
           history: history ?? [],
         }),
       });
+      let res = await send();
+      if (res.status === 401 && (await tryRefreshSession())) res = await send();
+      return res;
     } catch (err) {
       if (!DEMO_MODE_ENABLED) throw err;
       const encoder = new TextEncoder();

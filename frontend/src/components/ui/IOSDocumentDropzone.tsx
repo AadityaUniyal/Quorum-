@@ -2,6 +2,7 @@
 
 import React, { useState, useCallback } from 'react';
 import { useDropzone } from 'react-dropzone';
+import { toast } from 'react-hot-toast';
 import { motion, AnimatePresence } from 'framer-motion';
 import { UploadCloud, FileText, CheckCircle2, Loader2, Sparkles, Zap } from 'lucide-react';
 import { iosAudio } from '@/lib/iosAudio';
@@ -37,11 +38,24 @@ export const IOSDocumentDropzone: React.FC<IOSDocumentDropzoneProps> = ({
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop,
+    // Must match backend ALLOWED_EXTENSIONS (app/services/storage.py)
     accept: {
       'application/pdf': ['.pdf'],
-      'image/*': ['.png', '.jpg', '.jpeg', '.webp', '.tiff'],
-      'application/json': ['.json'],
-      'text/csv': ['.csv'],
+      'image/png': ['.png'],
+      'image/jpeg': ['.jpg', '.jpeg'],
+      'image/tiff': ['.tif', '.tiff'],
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document': ['.docx'],
+      'text/plain': ['.txt'],
+    },
+    maxSize: 10 * 1024 * 1024,
+    onDropRejected: (rejections) => {
+      const names = rejections.map((r) => r.file.name).join(', ');
+      const tooBig = rejections.some((r) => r.errors.some((e) => e.code === 'file-too-large'));
+      toast.error(
+        tooBig
+          ? `File too large (max 10 MB): ${names}`
+          : `Unsupported file type: ${names}. Use PDF, PNG, JPG, TIFF, DOCX or TXT.`
+      );
     },
     disabled: isUploading || isScanning,
   });
@@ -101,7 +115,7 @@ export const IOSDocumentDropzone: React.FC<IOSDocumentDropzoneProps> = ({
         <p className="text-xs text-zinc-400 mt-1 max-w-md font-light leading-relaxed">
           {isScanning || isUploading
             ? 'Applying spatial bounding OCR, vector embeddings, and mathematical consistency checks.'
-            : 'Supports PDF, PNG, JPEG, TIFF, CSV & JSON. Automatic OCR, 7-agent verification, and ERP reconciliation.'}
+            : 'PDF, PNG, JPG, TIFF, DOCX or TXT, up to 10 MB. Automatic text extraction, verification and review routing.'}
         </p>
 
         {/* Supported Types Badges */}
