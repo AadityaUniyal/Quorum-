@@ -181,3 +181,33 @@ def test_summary_and_rag_answers_are_exposed_and_useful(client, headers, tmp_pat
     assert truth["vendor_name"] in doc["executive_summary"] and "passed automated verification" in doc["executive_summary"]
     ans = client.post("/api/rag/ask", headers=headers, json={"document_ids": [doc_id], "question": "What is the total?"})
     assert ans.status_code == 200 and truth["total_amount"] in ans.json()["answer"]
+
+
+def test_review_submit_accepts_what_the_review_page_sends(client, headers, tmp_path):
+    """Regression: the UI sends {field_key, consensus_value}; the client used to drop the value -> 422."""
+    make_modern(tmp_path / "inv.pdf")
+    with open(tmp_path / "inv.pdf", "rb") as f:
+        doc_id = client.post("/api/documents/upload", headers=headers,
+                             files={"file": ("invoice.pdf", f, "application/pdf")}).json()["id"]
+    _wait_done(client, headers, doc_id)
+    # Promote this user so they may review
+    from app.database import SessionLocal
+    from app.models.auth import User, UserRole
+
+    me = client.get("/api/auth/me", headers=headers).json()["id"]
+    db = SessionLocal()
+    try:
+        db.query(User).filter(User.id == me).update({"role": UserRole.REVIEWER})
+        db.commit()
+    finally:
+        db.close()
+    tok = client.post(f"/api/review/{doc_id}/lock", headers=headers).json()["lock_token"]
+    r = client.post(f"/api/review/{doc_id}/submit?lock_token={tok}", headers=headers,
+                    json={"updates": [{"field_key": "invoice_number", "consensus_value": "INV-1"},
+                                      {"field_key": "total_amount", "consensus_value": 123.45}],
+                          "deleted_field_keys": []})
+    assert r.status_code == 200, r.text
+    fields = {f["field_key"]: f for f in r.json()["fields"]}
+    assert fields["invoice_number"]["consensus_value"] == "INV-1"
+    assert fields["total_amount"]["consensus_value"] == "123.45"
+    assert fields["invoice_number"]["validation_status"] == "MANUAL_CORRECTION"

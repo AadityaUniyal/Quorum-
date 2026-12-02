@@ -388,12 +388,11 @@ def inspect_dlq(
     Retrieves messages from DLQ for inspection without acknowledging them (re-queueing immediately).
     """
     import json
-    import os
 
     import pika
 
     from app.config import settings
-    if not (settings.CLOUDAMQP_URL or os.getenv("RABBITMQ_HOST")):
+    if not settings.broker_configured:
         return {"configured": False, "count": 0, "messages": [],
                 "detail": "No message broker is configured; documents are processed in-process, so there is no dead-letter queue."}
     credentials = pika.PlainCredentials(settings.RABBITMQ_USER, settings.RABBITMQ_PASS)
@@ -444,10 +443,9 @@ def requeue_dlq(
     Consumes all messages from DLQ and republishes them to the main queue, resetting their retry count.
     Also updates document status to INGESTED so it is processed.
     """
-    import os
 
     from app.config import settings as _s
-    if not (_s.CLOUDAMQP_URL or os.getenv("RABBITMQ_HOST")):
+    if not _s.broker_configured:
         return {"configured": False, "requeued": 0, "detail": "No message broker is configured."}
     import json
 

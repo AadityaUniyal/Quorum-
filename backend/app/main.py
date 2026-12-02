@@ -331,11 +331,8 @@ def health_readiness():
         health["checks"]["database"] = {"status": "disconnected"}
         health["status"] = "degraded"
 
-    def _configured(*names: str) -> bool:
-        return any(os.getenv(n) for n in names)
-
     # Check Redis (optional: only reported when configured)
-    if not _configured("REDIS_URL", "REDIS_HOST", "UPSTASH_REDIS_REST_URL"):
+    if not settings.redis_configured:
         health["checks"]["redis"] = {"status": "not_configured"}
     else:
       try:
@@ -356,7 +353,7 @@ def health_readiness():
         health["status"] = "degraded"
 
     # Check RabbitMQ (optional: documents are processed in-process when no broker is configured)
-    if not _configured("CLOUDAMQP_URL", "RABBITMQ_URL", "RABBITMQ_HOST"):
+    if not settings.broker_configured:
         health["checks"]["rabbitmq"] = {"status": "not_configured"}
     else:
       try:
@@ -397,12 +394,11 @@ def health_readiness():
 
 
 def get_queue_depth() -> int:
-    if not (os.getenv("CLOUDAMQP_URL") or os.getenv("RABBITMQ_URL") or os.getenv("RABBITMQ_HOST")):
+    if not settings.broker_configured:
         return 0
     try:
         import pika
 
-        from app.config import settings
         credentials = pika.PlainCredentials(settings.RABBITMQ_USER, settings.RABBITMQ_PASS)
         parameters = pika.ConnectionParameters(
             host=settings.RABBITMQ_HOST,

@@ -31,11 +31,9 @@ class BrokerNotConfigured(ConnectionError):
 
 
 def _require_broker() -> None:
-    import os
-
-    if settings.CLOUDAMQP_URL or os.getenv("RABBITMQ_HOST"):
+    if settings.broker_configured:
         return
-    raise BrokerNotConfigured("no message broker configured (set CLOUDAMQP_URL or RABBITMQ_HOST)")
+    raise BrokerNotConfigured("no reachable message broker (set CLOUDAMQP_URL or RABBITMQ_HOST)")
 
 
 def get_rabbitmq_connection():

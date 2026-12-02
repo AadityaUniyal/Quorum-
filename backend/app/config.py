@@ -6,6 +6,28 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from app.config_validator import ConfigValidator
 
 
+_probe_cache: dict[tuple[str, int], tuple[bool, float]] = {}
+
+
+def service_reachable(host: str, port: int, ttl: float = 60.0) -> bool:
+    """Cheap TCP reachability check, cached so hot paths never wait on a dead dependency."""
+    import socket
+    import time
+
+    key = (host, int(port))
+    now = time.time()
+    hit = _probe_cache.get(key)
+    if hit and now - hit[1] < ttl:
+        return hit[0]
+    try:
+        socket.create_connection(key, timeout=0.3).close()
+        ok = True
+    except OSError:
+        ok = False
+    _probe_cache[key] = (ok, now)
+    return ok
+
+
 class Settings(BaseSettings):
     # App General Config
     APP_NAME: str = "Quorum AI Platform"
@@ -104,8 +126,21 @@ class Settings(BaseSettings):
 
     @property
     def redis_configured(self) -> bool:
-        """True only when a Redis endpoint was explicitly provided (never assume localhost)."""
-        return bool(os.getenv("REDIS_URL") or os.getenv("REDIS_HOST") or os.getenv("UPSTASH_REDIS_REST_URL"))
+        """True only when a Redis endpoint is configured AND reachable (probed once a minute, 0.3s max)."""
+        if os.getenv("REDIS_URL") or os.getenv("UPSTASH_REDIS_REST_URL"):
+            return True
+        if os.getenv("REDIS_HOST"):
+            return service_reachable(self.REDIS_HOST, self.REDIS_PORT)
+        return False
+
+    @property
+    def broker_configured(self) -> bool:
+        """True only when a RabbitMQ endpoint is configured AND reachable."""
+        if self.CLOUDAMQP_URL:
+            return True
+        if os.getenv("RABBITMQ_HOST"):
+            return service_reachable(self.RABBITMQ_HOST, self.RABBITMQ_PORT)
+        return False
 
     def get_redis_url(self) -> str:
         """Return the Redis connection URL."""

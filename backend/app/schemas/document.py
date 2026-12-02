@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
 from app.models.document import DocumentCategory, DocumentStatus, FieldValidationStatus
 
@@ -68,6 +68,11 @@ class DocumentSimpleResponse(BaseModel):
 class FieldUpdate(BaseModel):
     field_key: str
     consensus_value: str = Field(validation_alias=AliasChoices("consensus_value", "value"))
+
+    @field_validator("consensus_value", mode="before")
+    @classmethod
+    def _stringify(cls, v):
+        return "" if v is None else (v if isinstance(v, str) else str(v))
     confidence: float | None = None
 
     model_config = ConfigDict(populate_by_name=True)

@@ -49,12 +49,12 @@ const nextConfig: NextConfig = {
         destination: `${backendUrl}/admin/:path*`,
       },
       {
-        source: "/health/:path*",
-        destination: `${backendUrl}/health/:path*`,
-      },
-      {
         source: "/health",
         destination: `${backendUrl}/health`,
+      },
+      {
+        source: "/health/:path+",
+        destination: `${backendUrl}/health/:path+`,
       },
       {
         source: "/metrics",

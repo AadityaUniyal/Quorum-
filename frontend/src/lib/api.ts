@@ -1183,10 +1183,10 @@ export const api = {
     return request(`/api/search?${params.toString()}`);
   },
 
-  ragQuery: async (query: string): Promise<{ answer: string; citations: { document_id: string; filename: string; page: number; text: string; confidence: number }[]; model: string; latency_ms: number }> => {
+  ragQuery: async (documentIds: string[], question: string): Promise<{ answer: unknown }> => {
     return request("/api/search/rag", {
       method: "POST",
-      body: JSON.stringify({ query }),
+      body: JSON.stringify({ document_ids: documentIds, question }),
     });
   },
 
@@ -1395,7 +1395,7 @@ export const api = {
       body: JSON.stringify({
         updates: updates.map((u) => ({
           field_key: u.field_key,
-          value: u.corrected_value !== undefined ? u.corrected_value : u.value,
+          consensus_value: String(u.consensus_value ?? u.corrected_value ?? u.value ?? ""),
           confidence: u.confidence || 1.0,
         })),
         deleted_field_keys: deletedKeys,

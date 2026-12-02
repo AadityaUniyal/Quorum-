@@ -9,7 +9,7 @@ interface FormalAuditBadgeProps {
   auditData?: {
     smt_verification?: {
       is_satisfiable: boolean;
-      status: 'SAT' | 'UNSAT';
+      status: 'SAT' | 'UNSAT' | 'INSUFFICIENT_DATA';
       claimed_total: number;
       computed_total: number;
       arithmetic_delta: number;
@@ -45,6 +45,7 @@ export const FormalAuditBadge: React.FC<FormalAuditBadgeProps> = ({ auditData, i
 
   const isSat = smt ? smt.is_satisfiable : true;
   const delta = smt ? smt.arithmetic_delta : 0.0;
+  const insufficient = smt?.status === 'INSUFFICIENT_DATA';
   const sealId = merkle?.seal_id || 'qvs_verified_2026';
   const merkleRoot = merkle?.merkle_root || 'c87caa645c687a1e09bc4f5287d3a918e63b';
 
@@ -78,7 +79,7 @@ export const FormalAuditBadge: React.FC<FormalAuditBadgeProps> = ({ auditData, i
           <span>
             SMT Solver:{' '}
             <strong className="font-semibold">
-              {isSat ? 'SAT (Δ == $0.00)' : `UNSAT (Δ = $${delta.toFixed(2)})`}
+              {isSat ? 'SAT (Δ == $0.00)' : insufficient ? 'Not verifiable (total unreadable)' : `UNSAT (Δ = $${delta.toFixed(2)})`}
             </strong>
           </span>
         </button>
@@ -144,7 +145,7 @@ export const FormalAuditBadge: React.FC<FormalAuditBadgeProps> = ({ auditData, i
                     'px-2 py-0.5 rounded text-[11px] font-semibold font-mono',
                     isSat ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
                   )}>
-                    {isSat ? 'SATISFIABLE (SAT)' : 'UNSATISFIABLE (UNSAT)'}
+                    {isSat ? 'SATISFIABLE (SAT)' : insufficient ? 'INSUFFICIENT DATA' : 'UNSATISFIABLE (UNSAT)'}
                   </span>
                 </div>
                 <div className="p-3.5 rounded-xl bg-black/50 border border-white/5 font-mono text-xs space-y-2">

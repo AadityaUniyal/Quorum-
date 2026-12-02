@@ -33,7 +33,8 @@ LABELS: list[tuple[str, str]] = [
     ("subtotal", r"sub[\s\-]?total|net\s+amount|amount\s+before\s+tax|total\s+before\s+tax|taxable\s+(?:value|amount)"),
     ("discount", r"(?:[a-z]+\s+)?discounts?|rebate"),
     ("shipping", r"shipping(?:\s*(?:/|&|and)\s*(?:freight|handling))?|freight|delivery\s+charges?|postage|handling"),
-    ("tax", r"(?:(?:sales|state|service|total)\s+)?tax(?:es)?(?:\s*\([^)]*\))?|vat(?:\s*\([^)]*\))?|[cis]?gst(?:\s*\([^)]*\))?"),
+    ("tax", r"(?!(?:tax|vat|gst)\s*(?:id|no\.?|number|reg|registration|remit|code|invoice|exempt)\b)"
+            r"(?:(?:sales|state|service|total)\s+)?tax(?:es)?(?:\s*\([^)]*\))?|vat(?:\s*\([^)]*\))?|[cis]?gst(?:\s*\([^)]*\))?"),
     ("total", r"grand\s+total|total\s+(?:due|payable|amount(?:\s+due)?|invoice\s+value)|amount\s+(?:due|payable)|balance\s+due|invoice\s+total|total"),
     ("bill_to", r"bill(?:ed)?\s+to|customer|sold\s+to|buyer"),
     ("payment_terms", r"payment\s+terms?|terms"),
@@ -86,6 +87,19 @@ def parse_amount(raw: str | None) -> Decimal | None:
     except InvalidOperation:
         return None
     return -val if neg else val
+
+
+_MONEY_CELL = re.compile(r"^\(?\s*[-−]?\s*[$€£₹¥]?\s*[-−]?\s*\d[\d.,\s]*\)?\s*[$€£₹¥]?$")
+
+
+def money_value(raw: str | None) -> Decimal | None:
+    """Like parse_amount, but only for cells that *look* like money ("VAT-GB-99281726" is not)."""
+    if raw is None:
+        return None
+    cell = CURRENCY_WORD_RE.sub("", str(raw)).strip()
+    if not _MONEY_CELL.match(cell):
+        return None
+    return parse_amount(cell)
 
 
 def fmt_amount(val: Decimal | None) -> str | None:
@@ -271,7 +285,7 @@ class InvoiceParser:
     # ---- individual fields --------------------------------------------------
     def _amount(self, name: str) -> Decimal | None:
         for _, val in self._labelled(name):
-            amt = parse_amount(val.split("  ")[0])
+            amt = money_value(val.split("  ")[0])
             if amt is not None:
                 return amt
         return None
@@ -344,7 +358,7 @@ class InvoiceParser:
         amounts: list[tuple[str, Decimal]] = []
         for r, val in self._labelled("tax"):
             first = next((c.text for c in r.cells if match_label(c.text) and match_label(c.text)[0] == "tax"), "")
-            amt = parse_amount(val.split("  ")[0])
+            amt = money_value(val.split("  ")[0])
             if amt is not None and amt >= 0:
                 amounts.append((first.lower(), amt))
         if not amounts:
