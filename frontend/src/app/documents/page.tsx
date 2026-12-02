@@ -68,6 +68,24 @@ export default function DocumentsPage() {
     refetchIntervalInBackground: true,
   });
 
+  // Batch uploads return INGESTED; keep the upload drawer in step with the real pipeline status
+  useEffect(() => {
+    if (!documents || batchTasks.length === 0) return;
+    const byId = new Map(documents.map((d) => [String(d.id), d.status]));
+    setBatchTasks((prev) => {
+      let changed = false;
+      const next = prev.map((task) => {
+        const live = task.documentId ? byId.get(String(task.documentId)) : undefined;
+        if (live && live !== task.status && task.status !== 'FAILED') {
+          changed = true;
+          return { ...task, status: live as typeof task.status };
+        }
+        return task;
+      });
+      return changed ? next : prev;
+    });
+  }, [documents]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Real-time SSE Document Processing Pipeline
   useEffect(() => {
     if (!selectedDocId) {
