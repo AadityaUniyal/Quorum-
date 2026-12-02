@@ -87,6 +87,10 @@ def plausibility_problem(key: str, val: str) -> str | None:
             return f"'{v}' does not look like a company/person name"
         if re.fullmatch(r"[$€£₹¥\s\d.,\-]+", v):
             return f"'{v}' is an amount, not a name"
+        from app.services.invoice_parser import NON_NAME
+
+        if NON_NAME.match(v):
+            return f"'{v}' is a document label, not a company name"
     elif key.endswith("_date") or key == "date":
         if not (parse_date(v) or re.search(r"\d{4}", v)):
             return f"'{v}' is not a recognisable date"
@@ -148,6 +152,13 @@ def run_local_critic(ocr_text: str, extracted_fields: dict[str, Any]) -> dict[st
         if problem:
             evaluations[key] = {"score": 0.15, "notes": f"Implausible value: {problem}."}
             continue
+
+        if key == "vendor_name":
+            from app.services.invoice_parser import COMPANY_SUFFIX
+
+            if not COMPANY_SUFFIX.search(val_str):
+                evaluations[key] = {"score": 0.75, "notes": f"'{val_str}' has no legal/business marker; confirm the vendor."}
+                continue
 
         # Dates / amounts are verified semantically (format-independent) against the source text
         from app.services.invoice_parser import amounts_in, iter_dates, parse_amount, parse_date

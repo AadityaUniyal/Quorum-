@@ -188,6 +188,16 @@ async def call_groq(
         raise LLMProviderError(f"Groq error: {e}") from e
 
 
+def _ollama_reachable() -> bool:
+    """Only try Ollama when its server actually answers (probe cached for 60s), never pay a timeout per call."""
+    from urllib.parse import urlparse
+
+    from app.config import service_reachable
+
+    u = urlparse(settings.OLLAMA_BASE_URL)
+    return bool(u.hostname) and service_reachable(u.hostname, u.port or 11434)
+
+
 async def call_llm_with_fallback(
     prompt: str,
     temperature: float = 0.2,
@@ -214,7 +224,7 @@ async def call_llm_with_fallback(
             errors.append(f"Groq ({settings.GROQ_MODEL}): {e}")
 
     # 2. Preferred Provider: Local Ollama (if preferred)
-    if settings.LLM_PREFERRED_PROVIDER == "local" and settings.LLM_FALLBACK_ENABLED:
+    if settings.LLM_PREFERRED_PROVIDER == "local" and settings.LLM_FALLBACK_ENABLED and _ollama_reachable():
         try:
             logger.info(f"Attempting local LLM fallback first: {settings.OLLAMA_MODEL}")
             response = await call_ollama(prompt=prompt, model=settings.OLLAMA_MODEL, temperature=temperature)
@@ -252,7 +262,7 @@ async def call_llm_with_fallback(
             errors.append(f"Secondary Groq ({settings.GROQ_MODEL}): {e}")
 
     # 5. Tertiary Provider: Local Ollama
-    if settings.LLM_FALLBACK_ENABLED and settings.LLM_PREFERRED_PROVIDER != "local":
+    if settings.LLM_FALLBACK_ENABLED and settings.LLM_PREFERRED_PROVIDER != "local" and _ollama_reachable():
         try:
             logger.info(f"Attempting tertiary LLM (Ollama): {settings.OLLAMA_MODEL}")
             response = await call_ollama(prompt=prompt, model=settings.OLLAMA_MODEL, temperature=temperature)

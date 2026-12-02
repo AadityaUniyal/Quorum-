@@ -21,22 +21,32 @@ Everything else goes to a human reviewer with the evidence next to it.
 
 ## Measured behaviour
 
-Run `POST /api/v1/benchmarks/run` (or open **Benchmarks** in the app). It renders synthetic invoice PDFs in three layouts
-(modern, Indian GST, European) with known answers, corrupts the total on half of them, and runs the real pipeline:
+### Real documents: ICDAR-2019 SROIE (626 scanned receipts)
 
-| Metric (30 documents, seed 11) | Result |
-|---|---|
-| Field accuracy | 100% |
-| Tampered totals not auto-approved | 100% (0 false approvals) |
-| Clean invoices auto-verified | 100% |
-| Time per document | ~0.15 s |
+Fixed split decided up front: 300 dev receipts for error analysis, **326 held-out test receipts run once** after the code was
+frozen. Full method, error analysis and limitations: **[docs/EVALUATION.md](docs/EVALUATION.md)**.
 
-**Read this correctly:** these are synthetic documents produced by this project, in layouts the parser was built for. The numbers
-show regression robustness, **not** accuracy on arbitrary real-world invoices, and there is no comparison with other vendors.
-A held-out evaluation on public real invoices (e.g. SROIE, CORD) is the obvious next step.
+| held-out test (n = 326) | company | date | total | all 3 correct | auto-approved | correct when auto-approved |
+|---|---|---|---|---|---|---|
+| before | 58.0% | 32.5% | 52.1% | 14.1% | 0% | n/a |
+| **now** | **60.1%** | **92.3%** | **74.2%** | **42.6%** | 3.4% | **90.9%** |
+
+![Approval policies on the held-out test set](docs/risk_coverage.png)
+
+What this shows, honestly: extraction on unfamiliar real layouts went from 14% to 43% fully correct with general (not
+dataset-specific) rules, and the approval gate is conservative: it auto-approves few documents but is right on 91% of those,
+against 43% if everything were approved. The confidence score is not yet discriminative (sweeping the threshold changes almost
+nothing), so a learned, calibrated confidence model is the next step.
+
+### Synthetic regression benchmark
+
+`POST /api/v1/benchmarks/run` (or **Benchmarks** in the app) renders invoice PDFs in three layouts (modern, Indian GST,
+European) with known answers, corrupts the total on half of them, and runs the real pipeline: 100% field accuracy, 100% of
+tampered totals caught, 0 false approvals on 30 documents. These layouts are ones the parser was built for, so this is a
+regression test, not an accuracy claim.
 
 A broken sample (`test_documents/APEX_ACQUISITIONS_INV_2026_8892.pdf`, whose totals sit off-page and are invisible to a human)
-is correctly sent to review at 43% instead of being approved from hidden text.
+is correctly sent to review instead of being approved from hidden text.
 
 ## Architecture
 

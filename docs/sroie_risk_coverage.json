@@ -1,0 +1,9 @@
+{
+ "precision_target": 0.95,
+ "strict": {
+  "note": "no threshold reaches the target on dev"
+ },
+ "key-only": {
+  "note": "no threshold reaches the target on dev"
+ }
+}

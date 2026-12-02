@@ -94,3 +94,7 @@ locust_output_*
 *.log
 MagicMock/
 backend/MagicMock/
+
+# local evaluation artefacts
+_eval.db
+backend/_eval.db

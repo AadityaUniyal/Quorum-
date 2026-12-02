@@ -23,7 +23,7 @@ from typing import Any
 
 CELL_RE = re.compile(r"\S+(?: \S+)*")
 CURRENCY_SYMBOLS = {"$": "USD", "€": "EUR", "£": "GBP", "₹": "INR", "¥": "JPY"}
-CURRENCY_CODES = ("USD", "EUR", "GBP", "INR", "JPY", "CAD", "AUD", "CHF", "SGD", "AED")
+CURRENCY_CODES = ("USD", "EUR", "GBP", "INR", "JPY", "CAD", "AUD", "CHF", "SGD", "AED", "MYR")
 
 # (field, regex). Order matters: more specific first. Matched at the START of a cell.
 LABELS: list[tuple[str, str]] = [
@@ -45,13 +45,22 @@ _LABEL_RES = [(f, re.compile(rf"^(?P<label>{p})(?![A-Za-z0-9])(?P<sep>\s*[:\-#.]
 COMPANY_SUFFIX = re.compile(
     r"\b(ltd|limited|inc|incorporated|llc|llp|lp|corp|corporation|gmbh|pvt|private|co|company|ag|sa|bv|plc|pte|"
     r"technologies|solutions|systems|services|enterprises|industries|group|labs|holdings|partners|associates|"
-    r"consulting|software|logistics|trading|supplies)\b\.?", re.I)
+    r"consulting|software|logistics|trading|supplies|sdn|bhd|berhad|enterprises?|restaurant|restoran|stores?|"
+    r"mart|supermarket|hypermarket|pharmacy|hotel|cafe|bakery|hardware|motor|machinery|stationery|kitchen|"
+    r"sarl|srl|spa|oy|nv|kk|gmbh|ug|sas|sl)\b\.?", re.I)
+ADDRESS_LIKE = re.compile(
+    r"(?i)\b(?:jalan|jln|taman|lorong|persiaran|road|rd|street|st|avenue|ave|lane|ln|boulevard|blvd|floor|flr|"
+    r"suite|block|blk|lot|level|marg|nagar|sector|strasse|straße|rue)\b\.?|\b\d{5,6}\b|^no\.?\s*\d")
+NON_NAME = re.compile(
+    r"^(?:cashier|receipt|official\s+receipt|tax\s+invoice|invoice|cash\s+bill|bill|simplified|gst|tel|phone|fax|"
+    r"thank|welcome|document|doc\s+no|member|table|order|date|time|counter|server|cash|change|total|qty|"
+    r"item|description|address)\b", re.I)
 TITLE_WORDS = re.compile(r"^(?:tax\s+)?invoice(?:\s+(?:copy|original|duplicate))?$|^(?:original|duplicate|copy|bill|receipt|page\s+\d+).*$", re.I)
 STOP_NUMBER_WORDS = {
     "payment", "terms", "invoice", "number", "date", "due", "total", "amount", "bill", "billed", "to", "from",
     "net", "days", "no", "na", "n/a", "none", "ref", "reference", "page", "tax", "vat", "subtotal",
 }
-CURRENCY_WORD_RE = re.compile(r"(?i)\b(?:rs|inr|usd|eur|gbp|cad|aud|chf|sgd|aed|jpy)\b\.?")
+CURRENCY_WORD_RE = re.compile(r"(?i)\b(?:rs|inr|usd|eur|gbp|cad|aud|chf|sgd|aed|jpy|rm|myr)\b\.?|\bS\$")
 AMOUNT_RE = re.compile(r"\(?-?\s*[$€£₹¥]?\s*-?\s*\d[\d.,\s]*\d(?:\s*[$€£₹¥])?\)?|\(?-?\s*[$€£₹¥]?\s*-?\d\)?")
 DATE_FORMATS = ("%Y-%m-%d", "%Y/%m/%d", "%d %B %Y", "%d %b %Y", "%B %d, %Y", "%b %d, %Y", "%B %d %Y", "%b %d %Y",
                 "%d-%b-%Y", "%d-%B-%Y", "%d.%m.%Y")
@@ -106,8 +115,28 @@ def fmt_amount(val: Decimal | None) -> str | None:
     return None if val is None else f"{val.quantize(Decimal('0.01')):.2f}"
 
 
-def parse_date(raw: str | None) -> str | None:
-    """Return ISO date for unambiguous inputs, else None."""
+def _numeric_date(a: int, b: int, y: int, dayfirst: bool | None) -> str | None:
+    if y < 100:
+        y += 2000
+    order = []
+    if a > 12 and b <= 12:
+        order = [(a, b)]
+    elif b > 12 and a <= 12:
+        order = [(b, a)]
+    elif dayfirst is True:
+        order = [(a, b)]
+    elif dayfirst is False:
+        order = [(b, a)]
+    for day, month in order:
+        try:
+            return datetime(y, month, day).date().isoformat()
+        except ValueError:
+            return None
+    return None  # ambiguous and no locale hint: leave for a human
+
+
+def parse_date(raw: str | None, dayfirst: bool | None = None) -> str | None:
+    """ISO date for unambiguous inputs. `dayfirst` resolves 03/04/2026-style dates using the document locale."""
     if not raw:
         return None
     s = re.sub(r"\bSept\b", "Sep", re.sub(r"\s+", " ", raw.strip().strip(".,;:")))
@@ -117,27 +146,25 @@ def parse_date(raw: str | None) -> str | None:
             return datetime.strptime(s, fmt).date().isoformat()
         except ValueError:
             continue
-    m = re.match(r"^(\d{1,2})[/\-](\d{1,2})[/\-](\d{4})$", s)
+    m = re.match(r"^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{4}|\d{2})$", s)
     if m:
-        a, b, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
-        if a > 12 and b <= 12:
-            return datetime(y, b, a).date().isoformat()
-        if b > 12 and a <= 12:
-            return datetime(y, a, b).date().isoformat()
-        return None  # ambiguous (e.g. 03/04/2026): leave for a human
+        return _numeric_date(int(m.group(1)), int(m.group(2)), int(m.group(3)), dayfirst)
     return None
+
+
+_DATE_PATTERNS = [r"\d{4}[-/]\d{1,2}[-/]\d{1,2}", r"\d{1,2}[ -](?:[A-Za-z]{3,9})[ -,]*\d{4}",
+                  r"[A-Za-z]{3,9}\.? \d{1,2}(?:st|nd|rd|th)?,? \d{4}", r"(?<!\d)\d{1,2}[/\-.]\d{1,2}[/\-.](?:\d{4}|\d{2})(?!\d)"]
 
 
 def iter_dates(text: str) -> set[str]:
     """All unambiguous dates found anywhere in `text`, as ISO strings."""
-    pats = [r"\d{4}[-/]\d{1,2}[-/]\d{1,2}", r"\d{1,2}[ -](?:[A-Za-z]{3,9})[ -,]*\d{4}",
-            r"[A-Za-z]{3,9}\.? \d{1,2}(?:st|nd|rd|th)?,? \d{4}", r"\d{1,2}[/\-.]\d{1,2}[/\-.]\d{4}"]
     found: set[str] = set()
-    for p in pats:
+    for p in _DATE_PATTERNS:
         for m in re.finditer(p, text):
-            iso = parse_date(m.group(0))
-            if iso:
-                found.add(iso)
+            for df in (None, True, False):  # verification accepts either reading of an ambiguous date
+                iso = parse_date(m.group(0), df)
+                if iso:
+                    found.add(iso)
     return found
 
 
@@ -151,13 +178,10 @@ def amounts_in(text: str) -> set[Decimal]:
     return out
 
 
-def find_date_in(text: str) -> str | None:
-    pats = [r"\d{4}[-/]\d{1,2}[-/]\d{1,2}", r"\d{1,2}[ -](?:[A-Za-z]{3,9})[ -,]*\d{4}", r"[A-Za-z]{3,9}\.? \d{1,2}(?:st|nd|rd|th)?,? \d{4}",
-            r"\d{1,2}[/\-.]\d{1,2}[/\-.]\d{4}"]
-    for p in pats:
-        m = re.search(p, text)
-        if m:
-            iso = parse_date(m.group(0))
+def find_date_in(text: str, dayfirst: bool | None = None) -> str | None:
+    for p in _DATE_PATTERNS:
+        for m in re.finditer(p, text):
+            iso = parse_date(m.group(0), dayfirst)
             if iso:
                 return iso
     return None
@@ -228,6 +252,7 @@ class InvoiceParser:
         self.text = text
         self.rows = to_rows(text)
         self.table_start, self.table_end = self._find_table()
+        self.dayfirst = self._infer_dayfirst()
 
     # ---- table region -------------------------------------------------------
     def _find_table(self) -> tuple[int | None, int | None]:
@@ -299,17 +324,81 @@ class InvoiceParser:
         m = re.search(r"\b(INV[-/ ]?(?=[A-Z0-9\-/]*\d)[A-Z0-9][A-Z0-9\-/]{2,})\b", self.text, re.I)
         return m.group(1).upper() if m else None
 
+    def _infer_dayfirst(self) -> bool | None:
+        """Day/month order from unambiguous dates in the document, else from its currency/locale."""
+        votes = {True: 0, False: 0}
+        for m in re.finditer(r"(?<!\d)(\d{1,2})[/\-.](\d{1,2})[/\-.](?:\d{4}|\d{2})(?!\d)", self.text):
+            a, b = int(m.group(1)), int(m.group(2))
+            if a > 12 >= b:
+                votes[True] += 1
+            elif b > 12 >= a:
+                votes[False] += 1
+        if votes[True] != votes[False]:
+            return votes[True] > votes[False]
+        cur = self._currency()
+        if cur == "USD":
+            return False
+        if cur:
+            return True  # most of the world writes day/month
+        return None
+
     def _dates(self) -> tuple[str | None, str | None]:
         inv = due = None
+        df = self.dayfirst
         for _, val in self._labelled("invoice_date"):
-            inv = parse_date(val) or find_date_in(val)
+            inv = parse_date(val, df) or find_date_in(val, df)
             if inv:
                 break
         for _, val in self._labelled("due_date"):
-            due = parse_date(val) or find_date_in(val)
+            due = parse_date(val, df) or find_date_in(val, df)
             if due:
                 break
+        if inv is None:
+            # Unlabelled documents (most receipts): the first date printed, ignoring due-date lines
+            for r in self.rows:
+                m = match_label(r.cells[0].text)
+                if m and m[0] == "due_date":
+                    continue
+                inv = find_date_in(r.text, df)
+                if inv and inv != due:
+                    break
+                inv = None
         return inv, due
+
+    _TOTAL_ROW = re.compile(r"(?i)\b(?:grand\s*total|total|amount\s+(?:due|payable)|balance\s+due|nett?\s+(?:amount|payable))")
+    _TOTAL_EXCLUDE = re.compile(r"(?i)\b(?:sub[\s\-]?total|qty|quantity|items?|pcs|gst|vat|tax|excl\w*|before|"
+                                r"discount|disc|savings?|tendered|adj\w*|points|weight|paid)\b")
+    _TOTAL_INCLUSIVE = re.compile(r"(?i)\b(?:incl\w*|round\w*|nett?|grand|due|payable)\b")
+
+    def _total(self) -> Decimal | None:
+        """Rank every total-like line (rounded/grand/net/due > plain total; never qty/tax/excl/discount lines)."""
+        best: tuple[int, int, Decimal] | None = None
+        for r in self.rows:
+            if self._in_table(r.idx):
+                continue
+            label_cells = [c for c in r.cells if self._TOTAL_ROW.search(c.text)]
+            if not label_cells:
+                continue
+            label = label_cells[0].text
+            if self._TOTAL_EXCLUDE.search(label) and not self._TOTAL_INCLUSIVE.search(label):
+                continue
+            prio = 2 if self._TOTAL_INCLUSIVE.search(label) else 1
+            start = r.cells.index(label_cells[0])
+            amount = None
+            for c in reversed(r.cells[start:]):
+                tail = re.split(r"[:]", c.text)[-1] if c is label_cells[0] else c.text
+                amount = money_value(tail.strip())
+                if amount is not None:
+                    break
+            if amount is None and r.idx + 1 < len(self.rows):  # label above value
+                nxt = self.rows[r.idx + 1]
+                amount = money_value(nxt.cells[-1].text)
+            if amount is None or amount <= 0:
+                continue
+            key = (prio, r.idx, amount)
+            if best is None or key[:2] > best[:2]:
+                best = key
+        return best[2] if best else None
 
     def _vendor(self) -> str | None:
         top = self.rows[:14]
@@ -324,11 +413,13 @@ class InvoiceParser:
         for r in cands:
             for c in r.cells:
                 t = c.text.strip()
-                if COMPANY_SUFFIX.search(t) and not parse_amount(t) and len(t) <= 80 and not match_label(t):
+                if COMPANY_SUFFIX.search(t) and not parse_amount(t) and len(t) <= 80 and not match_label(t) \
+                        and not NON_NAME.match(t) and not ADDRESS_LIKE.search(t):
                     return t
         for r in cands:
             t = r.cells[0].text.strip()
-            if TITLE_WORDS.match(t) or match_label(t) or parse_amount(t) or len(re.findall(r"[A-Za-z]", t)) < 3:
+            if TITLE_WORDS.match(t) or NON_NAME.match(t) or ADDRESS_LIKE.search(t) or match_label(t) or parse_amount(t) \
+                    or len(re.findall(r"[A-Za-z]", t)) < 3:
                 continue
             return t
         return None
@@ -352,6 +443,11 @@ class InvoiceParser:
                 counts[code] = counts.get(code, 0) + n * 2
         if re.search(r"\bRs\.?\s*\d", self.text):
             counts["INR"] = counts.get("INR", 0) + 2
+        if re.search(r"\bRM\s?\d|\(RM\)|\bRM\b", self.text):
+            counts["MYR"] = counts.get("MYR", 0) + 3
+            counts.pop("USD", None) if counts.get("USD", 0) <= 1 else None
+        if "S$" in self.text:
+            counts["SGD"] = counts.get("SGD", 0) + 3
         return max(counts, key=counts.get) if counts else None
 
     def _tax(self) -> Decimal | None:
@@ -437,7 +533,7 @@ class InvoiceParser:
         f["currency"] = self._currency()
 
         sub, disc, ship, tax, total = (self._amount("subtotal"), self._amount("discount"), self._amount("shipping"),
-                                       self._tax(), self._amount("total"))
+                                       self._tax(), self._total() or self._amount("total"))
         out.line_items = self._line_items()
         if sub is None and out.line_items:
             sub = sum((Decimal(str(i["total"])) for i in out.line_items), Decimal(0))
