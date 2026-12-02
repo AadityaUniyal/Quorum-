@@ -22,7 +22,9 @@ router = APIRouter(prefix="/api/review", tags=["review"])
 logger = logging.getLogger(__name__)
 
 # Role permissions
-reviewer_or_admin = RoleChecker([UserRole.ADMIN, UserRole.REVIEWER])
+# Operators may review documents they own (each signup is its own workspace); every endpoint below still
+# calls require_document_write, so nobody can review documents outside their tenant. Viewers stay read-only.
+reviewer_or_admin = RoleChecker([UserRole.ADMIN, UserRole.REVIEWER, UserRole.OPERATOR])
 
 # Lock TTL in seconds (15 minutes)
 LOCK_TTL_SECONDS = 900

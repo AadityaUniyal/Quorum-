@@ -211,3 +211,20 @@ def test_review_submit_accepts_what_the_review_page_sends(client, headers, tmp_p
     assert fields["invoice_number"]["consensus_value"] == "INV-1"
     assert fields["total_amount"]["consensus_value"] == "123.45"
     assert fields["invoice_number"]["validation_status"] == "MANUAL_CORRECTION"
+
+
+def test_operator_reviews_own_documents_but_not_others(client, headers, tmp_path):
+    """Self-signup users are OPERATORs; they must be able to clear their own review queue, and only theirs."""
+    make_modern(tmp_path / "inv.pdf")
+    with open(tmp_path / "inv.pdf", "rb") as f:
+        doc_id = client.post("/api/documents/upload", headers=headers,
+                             files={"file": ("invoice.pdf", f, "application/pdf")}).json()["id"]
+    _wait_done(client, headers, doc_id)
+    assert client.get("/api/auth/me", headers=headers).json()["role"] == "OPERATOR"
+    assert client.get("/api/review/queue", headers=headers).status_code == 200
+    assert client.post(f"/api/review/{doc_id}/reject", headers=headers, json={"reason": "x"}).status_code == 200
+
+    email = f"{uuid.uuid4().hex[:10]}@example.com"
+    client.post("/api/auth/register", json={"email": email, "password": PASSWORD, "full_name": "Other"})
+    other = {"Authorization": "Bearer " + client.post("/api/auth/login", json={"email": email, "password": PASSWORD}).json()["access_token"]}
+    assert client.post(f"/api/review/{doc_id}/lock", headers=other).status_code == 404

@@ -190,3 +190,12 @@ def test_cors_does_not_trust_arbitrary_vercel_apps(client):
         headers={"Origin": "https://evil-attacker.vercel.app", "Access-Control-Request-Method": "GET"},
     )
     assert "access-control-allow-origin" not in {k.lower() for k in r.headers}
+
+
+def test_keyword_search_never_returns_other_tenants_documents(client, admin):
+    _, ha = _signup_login(client)
+    _, hb = _signup_login(client)
+    secret = f"zebracorp{uuid.uuid4().hex[:6]}"
+    doc_id = client.post("/api/documents/", headers=ha, json={"title": "t", "content": f"Vendor {secret} total 10"}).json()["id"]
+    hits_b = client.get(f"/api/search?q={secret}", headers=hb).json()
+    assert all(h.get("id") != doc_id for h in hits_b)

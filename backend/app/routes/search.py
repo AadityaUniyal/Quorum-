@@ -389,9 +389,22 @@ def search_documents_metadata(
 
         # C. Semantic Vector Store
         try:
-            vector_results = search_vector_store(query_text=q_variant, n_results=10)
+            vector_results = search_vector_store(query_text=q_variant, n_results=20)
+            # The vector index is shared: keep only documents this user may see (tenant isolation)
+            cand: set[UUID] = set()
             for res in vector_results:
-                doc_id = res["document_id"]
+                try:
+                    cand.add(UUID(str(res["document_id"])))
+                except (ValueError, TypeError):
+                    continue
+            visible = {
+                str(row[0]) for row in
+                filter_documents_for_user(db.query(Document.id), current_user).filter(Document.id.in_(cand)).all()
+            } if cand else set()
+            for res in vector_results:
+                doc_id = str(res["document_id"])
+                if doc_id not in visible:
+                    continue
                 similarity = 1.0 - (res["distance"] / 2.0)
                 vector_scores[doc_id] = max(vector_scores.get(doc_id, 0.0), similarity)
         except Exception as e:
@@ -411,10 +424,12 @@ def search_documents_metadata(
     crawl_ranks = _rrf_ranks({k: v["score"] for k, v in crawled_results.items()})
     vec_ranks   = _rrf_ranks(vector_scores)
 
+    # A purely semantic hit (no keyword match) must be genuinely similar, otherwise any query returns everything
+    VECTOR_ONLY_MIN_SIMILARITY = 0.6
     all_keys = (
         set(keyword_text_results.keys())
         | set(crawled_results.keys())
-        | set(vector_scores.keys())
+        | {k for k, v in vector_scores.items() if v >= VECTOR_ONLY_MIN_SIMILARITY}
     )
     combined_results = []
 
@@ -435,8 +450,8 @@ def search_documents_metadata(
             obj_type = kw_data["type"]
             obj = kw_data["obj"]
         else:
-            # Vector-only match — look up by id
-            doc_obj = db.query(Document).filter(Document.id == key).first()
+            # Vector-only match — look up by id, tenant-scoped
+            doc_obj = filter_documents_for_user(db.query(Document), current_user).filter(Document.id == key).first()
             if doc_obj:
                 obj_type = "file"
                 obj = doc_obj
