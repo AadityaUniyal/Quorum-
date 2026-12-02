@@ -114,12 +114,17 @@ def get_hash_embedding(text: str, dimension: int = 768) -> list[float]:
 _model_cache = None
 
 
+_local_model_unavailable = False
+
+
 def get_local_embedding(text: str) -> list[float]:
     """
     Generate semantic text embeddings locally using sentence-transformers (all-MiniLM-L6-v2).
     Runs entirely offline on CPU/GPU.
     """
-    global _model_cache
+    global _model_cache, _local_model_unavailable
+    if _local_model_unavailable:
+        return get_hash_embedding(text, dimension=384)
     try:
         from sentence_transformers import SentenceTransformer
         if _model_cache is None:
@@ -127,7 +132,9 @@ def get_local_embedding(text: str) -> list[float]:
         embedding = _model_cache.encode(text, convert_to_numpy=True)
         return embedding.tolist()
     except Exception as e:
-        logger.error(f"Local sentence-transformers embedding generation failed: {e}. Falling back to hash embedding.")
+        # Optional dependency (not installed on the slim production image): say so once, not on every call
+        _local_model_unavailable = True
+        logger.warning(f"Local embedding model unavailable ({e}); using hashed embeddings from now on.")
         return get_hash_embedding(text, dimension=384)
 
 
