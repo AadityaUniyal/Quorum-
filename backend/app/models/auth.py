@@ -3,6 +3,7 @@ import uuid
 from datetime import UTC, datetime
 
 from sqlalchemy import Boolean, Column, DateTime, Enum, ForeignKey, Integer, String
+from sqlalchemy import false as sql_false
 from sqlalchemy.orm import relationship
 
 from app.database import GUID, Base
@@ -59,6 +60,14 @@ class User(Base):
 
     # Email Verification fields (Roadmap 1.2)
     is_verified = Column(Boolean, default=False, nullable=False)
+    # Guest workspace (one-click demo): deleted with all its data after settings.GUEST_TTL_HOURS
+    is_guest = Column(Boolean, default=False, nullable=False, server_default=sql_false(), index=True)
+
+    @property
+    def guest_expires_at(self):
+        from app.services.guests import guest_expires_at
+
+        return guest_expires_at(self)
     verification_token = Column(String, nullable=True)
     verification_token_expires_at = Column(DateTime, nullable=True)
 

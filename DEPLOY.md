@@ -42,7 +42,7 @@ The browser only ever talks to your Vercel domain. Next.js proxies `/api/*` to R
    |---|---|
    | `BACKEND_URL` | `https://<service>.onrender.com` (no trailing slash) |
    The build **fails on purpose** if `BACKEND_URL` is missing, so you never ship a site proxying to a wrong host.
-   Do **not** set `NEXT_PUBLIC_ENABLE_DEMO_MODE`, and leave `NEXT_PUBLIC_API_URL` unset.
+   Leave `NEXT_PUBLIC_API_URL` unset.
 3. Deploy, then open the site.
 
 ## Your current setup (as found on 2026-12-02)
@@ -55,7 +55,10 @@ Changing them while the old code is still deployed would make the old `create_al
 
 ## 4. Smoke test (do this, in order)
 1. `https://<vercel>/health/live` returns alive (proves the proxy works).
-2. Sign up. **The first account becomes ADMIN. Do this yourself right away, before sharing the URL.**
+2. Set `ADMIN_EMAILS` on Render to your own email, then sign up with it: that account is ADMIN. In production nobody
+   else ever becomes admin (there is no "first account wins"), so sharing the URL before you sign up is safe.
+   Click **Try it now, no sign-up** on the landing page: a guest workspace opens on the review screen for the tampered
+   invoice. Guests are deleted after `GUEST_TTL_HOURS` (24) unless they create an account from the banner.
 3. Sign up a second account in a private window: it is an OPERATOR and must **not** see the first account's documents.
 4. Upload a small PDF (<10 MB). Watch it reach AWAITING_REVIEW/PROCESSED.
 5. Reload the page and confirm the document is still there (proves Neon persistence).

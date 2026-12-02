@@ -157,6 +157,47 @@ class RoleChecker:
         return current_user
 
 
+def require_full_account(current_user: User = Depends(get_current_user)) -> User:
+    """Guest workspaces are temporary: nothing that outlives them (keys, 2FA, credentials) can be set up."""
+    if getattr(current_user, "is_guest", False):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Create an account to use this. Guest workspaces are deleted after a day.",
+        )
+    return current_user
+
+
+def _is_bootstrap_admin(db: Session, email: str) -> bool:
+    """ADMIN only for emails listed in ADMIN_EMAILS. Without that list, a development database makes its first
+    real (non-guest) account admin; production never does, so a stranger cannot claim a fresh deployment."""
+    admins = {e.strip().lower() for e in settings.ADMIN_EMAILS.split(",") if e.strip()}
+    if admins:
+        return email.strip().lower() in admins
+    if settings.ENVIRONMENT.lower() == "production":
+        return False
+    return db.query(User).filter(User.is_guest.is_(False)).count() == 0
+
+
+def _issue_session(response: Response, user: User) -> dict:
+    """Access + refresh tokens, as httpOnly cookies and in the body (for Bearer clients)."""
+    access_token = create_access_token(user)
+    refresh_token = create_refresh_token(user)
+    for key, value, max_age in (
+        ("access_token", access_token, ACCESS_TOKEN_EXPIRE_MINUTES * 60),
+        ("refresh_token", refresh_token, REFRESH_TOKEN_EXPIRE_DAYS * 24 * 60 * 60),
+    ):
+        response.set_cookie(
+            key=key,
+            value=value,
+            httponly=True,
+            secure=settings.COOKIE_SECURE,
+            samesite=settings.COOKIE_SAMESITE,
+            domain=settings.COOKIE_DOMAIN,
+            max_age=max_age,
+        )
+    return {"access_token": access_token, "refresh_token": refresh_token, "token_type": "bearer"}
+
+
 # Register a user (Role Escalation Protected)
 @router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
 @limiter.limit("5/minute")
@@ -168,17 +209,16 @@ def register_user(request: Request, user_data: UserCreate, db: Session = Depends
             detail="A user with this email address already exists.",
         )
 
-    # First user is ADMIN; public registration is VIEWER
-    user_count = db.query(User).count()
     try:
         default_role = UserRole(settings.DEFAULT_SIGNUP_ROLE.upper())
     except ValueError:
         default_role = UserRole.OPERATOR
-    # Never allow self-service sign-up to mint admins (first user bootstraps the platform).
+    # Never allow self-service sign-up to mint admins.
     if default_role == UserRole.ADMIN:
         default_role = UserRole.OPERATOR
-    assigned_role = UserRole.ADMIN if user_count == 0 else default_role
-    is_verified_status = True if (user_count == 0 or not settings.REQUIRE_EMAIL_VERIFICATION) else False
+    is_admin = _is_bootstrap_admin(db, user_data.email)
+    assigned_role = UserRole.ADMIN if is_admin else default_role
+    is_verified_status = True if (is_admin or not settings.REQUIRE_EMAIL_VERIFICATION) else False
 
     is_valid_pass, err_msg = validate_password_strength(user_data.password)
     if not is_valid_pass:
@@ -247,32 +287,53 @@ def login(request: Request, login_data: UserLogin, response: Response, db: Sessi
         if not _verify_totp(user, login_data.totp_code):
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid 2FA code")
 
-    access_token = create_access_token(user)
-    refresh_token = create_refresh_token(user)
+    return _issue_session(response, user)
 
-    response.set_cookie(
-        key="access_token",
-        value=access_token,
-        httponly=True,
-        secure=settings.COOKIE_SECURE,
-        samesite=settings.COOKIE_SAMESITE,
-        domain=settings.COOKIE_DOMAIN,
-        max_age=ACCESS_TOKEN_EXPIRE_MINUTES * 60,
-    )
-    response.set_cookie(
-        key="refresh_token",
-        value=refresh_token,
-        httponly=True,
-        secure=settings.COOKIE_SECURE,
-        samesite=settings.COOKIE_SAMESITE,
-        domain=settings.COOKIE_DOMAIN,
-        max_age=REFRESH_TOKEN_EXPIRE_DAYS * 24 * 60 * 60,
-    )
-    return {
-        "access_token": access_token,
-        "refresh_token": refresh_token,
-        "token_type": "bearer",
-    }
+
+class GuestClaim(BaseModel):
+    email: EmailStr
+    password: str
+    full_name: str | None = None
+
+
+@router.post("/guest", response_model=Token, status_code=status.HTTP_201_CREATED)
+@limiter.limit("10/hour")
+def start_guest_session(request: Request, response: Response, db: Session = Depends(get_db)):
+    """One click, no sign-up: a private workspace on the real pipeline, deleted after GUEST_TTL_HOURS."""
+    if not settings.GUEST_SESSIONS_ENABLED:
+        raise HTTPException(status_code=404, detail="Guest workspaces are turned off on this deployment.")
+    from app.services.guests import create_guest, purge_expired_guests
+
+    try:
+        purge_expired_guests(db)
+    except Exception as err:  # never block a visitor on housekeeping
+        db.rollback()
+        logger.warning(f"Guest purge failed: {err}")
+    return _issue_session(response, create_guest(db))
+
+
+@router.post("/guest/claim", response_model=UserResponse)
+@limiter.limit("5/minute")
+def claim_guest_workspace(
+    request: Request, body: GuestClaim, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)
+):
+    """Turn the current guest workspace into a permanent account, keeping its documents."""
+    if not current_user.is_guest:
+        raise HTTPException(status_code=400, detail="This account is not a guest workspace.")
+    if db.query(User).filter(User.email == body.email, User.id != current_user.id).first():
+        raise HTTPException(status_code=400, detail="A user with this email address already exists.")
+    ok, err_msg = validate_password_strength(body.password)
+    if not ok:
+        raise HTTPException(status_code=400, detail=err_msg)
+    current_user.email = body.email
+    current_user.full_name = (body.full_name or "").strip() or body.email.split("@")[0]
+    current_user.hashed_password = get_password_hash(body.password)
+    current_user.is_guest = False
+    if _is_bootstrap_admin(db, body.email):
+        current_user.role = UserRole.ADMIN
+    db.commit()
+    db.refresh(current_user)
+    return current_user
 
 
 @router.get("/login/google")
@@ -450,7 +511,7 @@ def get_me(current_user: User = Depends(get_current_user)):
 def create_api_key(
     key_data: ApiKeyCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_full_account)
 ):
     raw_secret = secrets.token_hex(24)
     api_key_str = f"quorum_live_{raw_secret}"
@@ -522,7 +583,7 @@ class PasswordChange(BaseModel):
 def update_me(
     data: ProfileUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_full_account),
 ):
     if data.email and data.email != current_user.email:
         if db.query(User).filter(User.email == data.email, User.id != current_user.id).first():
@@ -541,7 +602,7 @@ def change_my_password(
     request: Request,
     data: PasswordChange,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_full_account),
 ):
     if not verify_password(data.current_password, current_user.hashed_password):
         raise HTTPException(status_code=400, detail="Current password is incorrect.")
@@ -623,7 +684,7 @@ def _verify_totp(user: User, code: str) -> bool:
 
 
 @router.post("/2fa/setup")
-def setup_2fa(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+def setup_2fa(db: Session = Depends(get_db), current_user: User = Depends(require_full_account)):
     import base64
     import io
 

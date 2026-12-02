@@ -172,6 +172,12 @@ class Settings(BaseSettings):
 
     # Role assigned to self-registered users (first user is always ADMIN)
     DEFAULT_SIGNUP_ROLE: str = os.getenv("DEFAULT_SIGNUP_ROLE", "OPERATOR")
+    # Who becomes ADMIN on sign-up (comma-separated emails). In production this is the only way to get an admin:
+    # the first-user-is-admin shortcut applies to development databases only.
+    ADMIN_EMAILS: str = os.getenv("ADMIN_EMAILS", "")
+    # One-click guest workspaces on the real pipeline, deleted with their data after GUEST_TTL_HOURS.
+    GUEST_SESSIONS_ENABLED: bool = os.getenv("GUEST_SESSIONS_ENABLED", "true").lower() in ("true", "1", "t")
+    GUEST_TTL_HOURS: float = float(os.getenv("GUEST_TTL_HOURS", "24"))
     APP_BASE_URL: str = os.getenv("APP_BASE_URL", "http://localhost:3000")
 
     def get_cors_origins(self) -> list[str]:

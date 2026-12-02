@@ -253,7 +253,6 @@ from app.routes import (  # noqa: E402
     bookmarks,
     comments,
     crawl,
-    demo,
     documents,
     notifications,
     rag,
@@ -280,7 +279,6 @@ app.include_router(webhooks.router)
 app.include_router(bookmarks.router)
 app.include_router(admin.router)
 app.include_router(users.router)
-app.include_router(demo.router)
 app.include_router(benchmarks.router)
 
 # ─── Health & System Endpoints ───────────────────────────────────────────────

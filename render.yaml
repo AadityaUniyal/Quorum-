@@ -29,6 +29,9 @@ services:
         sync: false
       - key: APP_BASE_URL
         sync: false
+      # Comma-separated emails that become ADMIN on sign-up. In production nobody else ever does.
+      - key: ADMIN_EMAILS
+        sync: false
       - key: LLM_PREFERRED_PROVIDER
         value: gemini
       - key: EMBEDDING_PROVIDER

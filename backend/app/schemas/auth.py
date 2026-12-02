@@ -26,6 +26,8 @@ class UserResponse(BaseModel):
     role: UserRole
     created_at: datetime | None = None
     totp_enabled: bool = False
+    is_guest: bool = False
+    guest_expires_at: datetime | None = None
 
     model_config = ConfigDict(from_attributes=True)
 

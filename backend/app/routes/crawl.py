@@ -36,6 +36,8 @@ def start_crawl(
     """
     Triggers a distributed crawl task by publishing to RabbitMQ crawl_queue.
     """
+    if getattr(current_user, "is_guest", False):
+        raise HTTPException(status_code=403, detail="Create an account to index web pages. Guest workspaces cannot crawl.")
     url_str = str(request.url).strip()
     if not url_str.startswith(("http://", "https://")):
         raise HTTPException(
