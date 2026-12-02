@@ -40,23 +40,20 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
     document.documentElement.setAttribute('data-font', savedFont);
   }, [loadUser, accentColor, fontFamily]);
 
-  if (!mounted) {
-    return null;
-  }
-
   const isPublicPage = pathname === '/' || pathname === '/pricing';
 
+  // Public pages render on the server: their content doesn't depend on the signed-in user or
+  // localStorage, so gating them on `mounted` only produced a blank first paint (bad LCP and SEO).
   if (isPublicPage) {
     return (
       <QueryClientProvider client={queryClient}>
         <div className="min-h-screen bg-black text-foreground font-sans">
-          <main id="main-content" role="main" aria-label="Main content">
+          <main id="main-content" aria-label="Main content">
             {children}
           </main>
         </div>
-        <CommandPalette />
-        <KeyboardShortcutsModal />
-        <IOSControlCenter />
+        {mounted && <CommandPalette />}
+        {mounted && <KeyboardShortcutsModal />}
         {/* Toast Notifications */}
         <Toaster
           position="top-right"
@@ -87,6 +84,11 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
         />
       </QueryClientProvider>
     );
+  }
+
+  // The workspace depends on the session and saved preferences, which only exist on the client.
+  if (!mounted) {
+    return null;
   }
 
   return (

@@ -1,4 +1,3 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:ital,opsz,wght@0,14..32,300..800;1,14..32,300..800&family=JetBrains+Mono:ital,wght@0,400..800;1,400..800&family=Newsreader:ital,opsz,wght@0,6..72,400..700;1,6..72,400..700&family=Plus+Jakarta+Sans:wght@400..800&display=swap');
 @import "tailwindcss";
 
 @theme inline {
@@ -38,9 +37,9 @@
   --color-cyan: #64d2ff;
   --color-muted: #86868b;
   --color-muted-foreground: #a1a1a6;
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", "Helvetica Neue", sans-serif;
-  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", sans-serif;
-  --font-mono: "SF Mono", "JetBrains Mono", Menlo, Monaco, Consolas, monospace;
+  --font-sans: var(--font-geist-sans), -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+  --font-display: var(--font-geist-sans), -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: var(--font-geist-mono), "SF Mono", Menlo, Consolas, monospace;
 }
 
 :root {
@@ -90,24 +89,26 @@
 }
 
 /* Font Family Selection Overrides */
+/* Font choices (Settings). Geist ships self-hosted via next/font; the others use system faces so the
+   page never blocks on a third-party font request. */
 [data-font='inter'] {
-  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-display: 'Inter', sans-serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
 [data-font='geist'] {
-  --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-display: 'Plus Jakarta Sans', sans-serif;
+  --font-sans: var(--font-geist-sans), sans-serif;
+  --font-display: var(--font-geist-sans), sans-serif;
 }
 
 [data-font='jetbrains'] {
-  --font-sans: 'JetBrains Mono', monospace;
-  --font-display: 'JetBrains Mono', monospace;
+  --font-sans: var(--font-geist-mono), monospace;
+  --font-display: var(--font-geist-mono), monospace;
 }
 
 [data-font='new-york'] {
-  --font-sans: 'Newsreader', -apple-system, Georgia, serif;
-  --font-display: 'Newsreader', Georgia, serif;
+  --font-sans: "New York", Charter, Georgia, serif;
+  --font-display: "New York", Charter, Georgia, serif;
 }
 
 [data-theme='light'] {
@@ -296,4 +297,33 @@ html {
 /* Safe area padding for mobile iPhone Home Indicator */
 .pb-safe {
   padding-bottom: max(env(safe-area-inset-bottom, 16px), 16px);
+}
+
+
+/* ---------- Marketing site (landing) ---------- */
+.tabular { font-variant-numeric: tabular-nums; }
+.text-balance { text-wrap: balance; }
+.text-pretty { text-wrap: pretty; }
+
+/* Paper invoice used in the scroll story: every size scales with the paper's width (container units),
+   so overlay boxes defined in % always sit exactly on the text they describe. */
+.paper {
+  container-type: inline-size;
+  background: #fbfbf8;
+  color: #1d1d1f;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+:focus-visible {
+  outline: 2px solid #2997ff;
+  outline-offset: 2px;
+  border-radius: 6px;
 }
