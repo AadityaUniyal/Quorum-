@@ -148,30 +148,50 @@ class SMTArithmeticProver:
                     )
                 )
 
-        # Use computed subtotal if line items provided, otherwise use claimed subtotal
-        effective_subtotal = computed_subtotal if line_items else claimed_subtotal
-        if line_items and claimed_subtotal != Decimal("0.00") and claimed_subtotal != computed_subtotal:
+        tol = Decimal("0.05")  # cash rounding (e.g. to 5 sen / 5 cents); tampering changes far more than this
+        has_subtotal = claimed_subtotal != Decimal("0.00")
+        # OCR can turn barcodes or quantities into "prices": only trust line items that are plausible
+        items_plausible = bool(line_items) and Decimal("0.00") < computed_subtotal <= max(claimed_total, Decimal("1")) * 3
+        if line_items and not items_plausible:
+            unsat_reasons = [r for r in unsat_reasons if not r.startswith("Line item")]
+            line_item_audits = []
+
+        if not has_subtotal and not items_plausible:
+            zero = Decimal("0.00")
+            return SMTVerificationResult(
+                is_satisfiable=False, status="INSUFFICIENT_DATA", claimed_total=claimed_total, computed_total=zero,
+                arithmetic_delta=zero, subtotal=zero, tax_amount=tax_amount, discount_amount=discount_amount,
+                shipping_amount=shipping_amount,
+                unsat_core_reasons=["No subtotal or usable line items, so the total cannot be cross-checked."],
+                math_accuracy_score=0.0,
+            )
+
+        effective_subtotal = claimed_subtotal if has_subtotal else computed_subtotal
+        if has_subtotal and items_plausible and abs(claimed_subtotal - computed_subtotal) > tol:
             unsat_reasons.append(
                 f"Subtotal mismatch: line items sum to ${computed_subtotal} but the document states ${claimed_subtotal}."
             )
 
-        # 2. Top-level equation constraint: Total == Subtotal + Tax - Discount + Shipping
-        computed_total = (
-            effective_subtotal + tax_amount - discount_amount + shipping_amount
-        ).quantize(Decimal("0.01"), rounding=cls.ROUNDING)
+        # 2. Top-level constraint. Accept tax-exclusive (total = subtotal + tax ...) or tax-inclusive pricing
+        #    (subtotal already contains the tax, as on most non-US receipts), within cash-rounding tolerance.
+        exclusive_total = (effective_subtotal + tax_amount - discount_amount + shipping_amount).quantize(
+            Decimal("0.01"), rounding=cls.ROUNDING)
+        inclusive_total = (effective_subtotal - discount_amount + shipping_amount).quantize(
+            Decimal("0.01"), rounding=cls.ROUNDING)
+        computed_total = exclusive_total
+        arithmetic_delta = (claimed_total - exclusive_total).quantize(Decimal("0.01"))
+        if abs(arithmetic_delta) > tol and tax_amount > 0 and abs(claimed_total - inclusive_total) <= tol:
+            computed_total = inclusive_total
+            arithmetic_delta = (claimed_total - inclusive_total).quantize(Decimal("0.01"))
 
-        arithmetic_delta = (claimed_total - computed_total).quantize(Decimal("0.01"))
-
-        # Evaluate satisfiability
-        is_sat = arithmetic_delta == Decimal("0.00") and len(unsat_reasons) == 0
-
-        if not (arithmetic_delta == Decimal("0.00")):
+        if abs(arithmetic_delta) > tol:
             unsat_reasons.append(
                 f"Global Total mismatch: Subtotal (${effective_subtotal}) + Tax (${tax_amount}) "
-                f"- Discount (${discount_amount}) + Shipping (${shipping_amount}) = ${computed_total}, "
+                f"- Discount (${discount_amount}) + Shipping (${shipping_amount}) = ${exclusive_total}, "
                 f"but document claimed Total is ${claimed_total} (Discrepancy Δ = ${arithmetic_delta})."
             )
 
+        is_sat = len(unsat_reasons) == 0
         status = "SAT" if is_sat else "UNSAT"
         ratio = abs(arithmetic_delta) / max(claimed_total, Decimal("1.00"))
         accuracy_score = 1.0 if is_sat else max(0.0, float(Decimal("1.00") - ratio))

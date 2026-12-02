@@ -29,14 +29,16 @@ frozen. Full method, error analysis and limitations: **[docs/EVALUATION.md](docs
 | held-out test (n = 326) | company | date | total | all 3 correct | auto-approved | correct when auto-approved |
 |---|---|---|---|---|---|---|
 | before | 58.0% | 32.5% | 52.1% | 14.1% | 0% | n/a |
-| **now** | **60.1%** | **92.3%** | **74.2%** | **42.6%** | 3.4% | **90.9%** |
+| **now** | **60.4%** | **92.3%** | **74.2%** | **42.6%** | 3.4% | **90.9%** |
 
 ![Approval policies on the held-out test set](docs/risk_coverage.png)
 
-What this shows, honestly: extraction on unfamiliar real layouts went from 14% to 43% fully correct with general (not
-dataset-specific) rules, and the approval gate is conservative: it auto-approves few documents but is right on 91% of those,
-against 43% if everything were approved. The confidence score is not yet discriminative (sweeping the threshold changes almost
-nothing), so a learned, calibrated confidence model is the next step.
+**Learned, calibrated field confidence.** A logistic regression per field, trained on dev with thresholds chosen on
+out-of-fold predictions, auto-accepts **89% of dates at 98.6% precision** and **47% of totals at 100% precision** on the
+held-out test set, removing **45% of human field checks**. Company names never reach the 98% bar (OCR noise), so they
+always go to a human. A document-level learned gate did *not* beat the rule gate on dev and was not shipped.
+
+![Risk-coverage and calibration](docs/confidence_curve.png)
 
 ### Synthetic regression benchmark
 

@@ -243,6 +243,7 @@ class ParsedInvoice:
     fields: dict[str, Any] = field(default_factory=dict)
     line_items: list[dict[str, Any]] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    meta: dict[str, Any] = field(default_factory=dict)  # how each value was found (evidence for confidence)
 
 
 class InvoiceParser:
@@ -250,6 +251,7 @@ class InvoiceParser:
 
     def __init__(self, text: str):
         self.text = text
+        self.meta: dict[str, Any] = {}
         self.rows = to_rows(text)
         self.table_start, self.table_end = self._find_table()
         self.dayfirst = self._infer_dayfirst()
@@ -334,8 +336,10 @@ class InvoiceParser:
             elif b > 12 >= a:
                 votes[False] += 1
         if votes[True] != votes[False]:
+            self.meta["dayfirst_source"] = "dates"
             return votes[True] > votes[False]
         cur = self._currency()
+        self.meta["dayfirst_source"] = "currency" if cur else None
         if cur == "USD":
             return False
         if cur:
@@ -348,6 +352,7 @@ class InvoiceParser:
         for _, val in self._labelled("invoice_date"):
             inv = parse_date(val, df) or find_date_in(val, df)
             if inv:
+                self.meta["date_source"] = "label"
                 break
         for _, val in self._labelled("due_date"):
             due = parse_date(val, df) or find_date_in(val, df)
@@ -361,6 +366,7 @@ class InvoiceParser:
                     continue
                 inv = find_date_in(r.text, df)
                 if inv and inv != due:
+                    self.meta["date_source"] = "fallback"
                     break
                 inv = None
         return inv, due
@@ -373,6 +379,7 @@ class InvoiceParser:
     def _total(self) -> Decimal | None:
         """Rank every total-like line (rounded/grand/net/due > plain total; never qty/tax/excl/discount lines)."""
         best: tuple[int, int, Decimal] | None = None
+        found: list[tuple[int, Decimal]] = []
         for r in self.rows:
             if self._in_table(r.idx):
                 continue
@@ -396,8 +403,13 @@ class InvoiceParser:
             if amount is None or amount <= 0:
                 continue
             key = (prio, r.idx, amount)
+            found.append((prio, amount))
             if best is None or key[:2] > best[:2]:
                 best = key
+        if best:
+            self.meta["total_prio"] = best[0]
+            self.meta["total_candidates"] = len(found)
+            self.meta["total_agreeing"] = sum(1 for _, a in found if a == best[2])
         return best[2] if best else None
 
     def _vendor(self) -> str | None:
@@ -414,13 +426,15 @@ class InvoiceParser:
             for c in r.cells:
                 t = c.text.strip()
                 if COMPANY_SUFFIX.search(t) and not parse_amount(t) and len(t) <= 80 and not match_label(t) \
-                        and not NON_NAME.match(t) and not ADDRESS_LIKE.search(t):
+                        and not NON_NAME.match(t) and not (ADDRESS_LIKE.search(t) and re.search(r"\d", t)):
+                    self.meta.update(vendor_rule="suffix", vendor_row=r.idx)
                     return t
         for r in cands:
             t = r.cells[0].text.strip()
             if TITLE_WORDS.match(t) or NON_NAME.match(t) or ADDRESS_LIKE.search(t) or match_label(t) or parse_amount(t) \
                     or len(re.findall(r"[A-Za-z]", t)) < 3:
                 continue
+            self.meta.update(vendor_rule="first_line", vendor_row=r.idx)
             return t
         return None
 
@@ -543,6 +557,7 @@ class InvoiceParser:
         f["shipping"] = fmt_amount(ship)
         f["tax"] = fmt_amount(tax)
         f["total_amount"] = fmt_amount(total)
+        out.meta = dict(self.meta)
         return out
 
 

@@ -1,0 +1,100 @@
+{
+ "version": "sroie-dev-v1",
+ "trained_at": "2026-12-02T14:53:14+00:00",
+ "training": {
+  "split": "SROIE dev (first 300 by id)",
+  "n": 300,
+  "dev_oof_gate": null
+ },
+ "fields": {
+  "company": {
+   "features": [
+    "c_present",
+    "c_suffix",
+    "c_rule_suffix",
+    "c_row",
+    "c_words",
+    "c_upper",
+    "c_digit",
+    "c_short"
+   ],
+   "coef": [
+    0.137832,
+    0.197966,
+    0.197966,
+    -7.670076,
+    3.311526,
+    0.137832,
+    0.009301,
+    -0.241458
+   ],
+   "intercept": -0.548636,
+   "C": 10.0,
+   "cv_logloss": 0.4438,
+   "accept_threshold": null,
+   "dev_oof_accept": null
+  },
+  "date": {
+   "features": [
+    "d_present",
+    "d_label",
+    "d_fallback",
+    "d_order_from_dates",
+    "d_order_from_currency",
+    "d_n_dates"
+   ],
+   "coef": [
+    6.557228,
+    4.969157,
+    1.588071,
+    4.908119,
+    2.646411,
+    -7.087113
+   ],
+   "intercept": -6.504734,
+   "C": 30.0,
+   "cv_logloss": 0.0724,
+   "accept_threshold": 0.7,
+   "dev_oof_accept": {
+    "accepted": 222,
+    "coverage": 0.74,
+    "precision": 0.982
+   }
+  },
+  "total": {
+   "features": [
+    "t_present",
+    "t_prio2",
+    "t_prio1",
+    "t_candidates",
+    "t_agree",
+    "t_is_max",
+    "t_cash_change",
+    "t_sum_check",
+    "t_round"
+   ],
+   "coef": [
+    0.412287,
+    0.170922,
+    0.241366,
+    4.99946,
+    4.658053,
+    0.0,
+    3.7143,
+    0.429652,
+    3.443855
+   ],
+   "intercept": -7.626609,
+   "C": 30.0,
+   "cv_logloss": 0.1931,
+   "accept_threshold": 0.935,
+   "dev_oof_accept": {
+    "accepted": 129,
+    "coverage": 0.43,
+    "precision": 0.9922
+   }
+  }
+ },
+ "field_target_precision": 0.98,
+ "threshold": 1.01
+}

@@ -1,0 +1,61 @@
+{
+ "precision_target": 0.95,
+ "threshold_from_dev": 1.01,
+ "dev_oof": null,
+ "test": {
+  "n": 326,
+  "rule_gate": {
+   "approved": 11,
+   "coverage": 0.0337,
+   "precision": 0.9091
+  },
+  "learned_gate": {
+   "approved": 0,
+   "coverage": 0.0,
+   "precision": null
+  },
+  "rule_or_learned": {
+   "approved": 11,
+   "coverage": 0.0337,
+   "precision": 0.9091
+  },
+  "calibration": {
+   "company": {
+    "brier": 0.0847,
+    "ece": 0.0467,
+    "base_rate": 0.6043
+   },
+   "date": {
+    "brier": 0.0124,
+    "ece": 0.0035,
+    "base_rate": 0.9233
+   },
+   "total": {
+    "brier": 0.1204,
+    "ece": 0.1185,
+    "base_rate": 0.7423
+   }
+  },
+  "field_acceptance": {
+   "company": {
+    "threshold_from_dev": null,
+    "accepted": 0,
+    "coverage": 0.0,
+    "precision": null
+   },
+   "date": {
+    "threshold_from_dev": 0.7,
+    "accepted": 291,
+    "coverage": 0.8926,
+    "precision": 0.9863
+   },
+   "total": {
+    "threshold_from_dev": 0.935,
+    "accepted": 152,
+    "coverage": 0.4663,
+    "precision": 1.0
+   },
+   "human_field_checks_saved": 0.453
+  }
+ }
+}

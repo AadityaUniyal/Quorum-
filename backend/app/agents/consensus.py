@@ -304,6 +304,28 @@ async def run_agent_consensus(
         overall_score = min(overall_score, 0.6)
         logger.info(f"Required fields missing/invalid: {missing_required}")
 
+    # Learned, calibrated field confidence (trained on real receipts; see docs/EVALUATION.md).
+    # Replaces the heuristic per-field confidence for the key fields; the document gate is unchanged.
+    learned = None
+    if category in (DocumentCategory.INVOICE, DocumentCategory.PURCHASE_ORDER):
+        try:
+            from app.services.confidence import predict
+
+            learned = predict(ocr_text, {k: (by_key.get(k) or {}).get("consensus_value")
+                                         for k in ("vendor_name", "invoice_date", "total_amount")})
+        except Exception as exc:  # the model is an aid, never a reason to fail processing
+            logger.warning(f"Learned confidence unavailable: {exc}")
+    if learned:
+        for name, key in (("company", "vendor_name"), ("date", "invoice_date"), ("total", "total_amount")):
+            rep = by_key.get(key)
+            if not rep:
+                continue
+            p = learned["fields"][name]
+            rep["confidence_score"] = p
+            verdict = ("auto-accepted" if learned["accept"].get(name) and rep["validation_status"] == FieldValidationStatus.VALID
+                       else "needs confirmation")
+            rep["validation_notes"] = f"Calibrated P(correct) = {p:.0%}, {verdict}. | {rep['validation_notes']}"
+
     flagged_keys = [f["field_key"] for f in field_reports if f["validation_status"] != FieldValidationStatus.VALID]
     if flagged_keys:
         verdict = "Needs human review: " + ", ".join(k.replace("_", " ") for k in flagged_keys[:5]) + (
@@ -357,4 +379,5 @@ async def run_agent_consensus(
         "executive_summary": executive_summary,
         "smt_verification": smt_verification_data,
         "merkle_seal":      merkle_seal_data,
+        "learned_confidence": learned,
     }
