@@ -199,3 +199,14 @@ def test_keyword_search_never_returns_other_tenants_documents(client, admin):
     doc_id = client.post("/api/documents/", headers=ha, json={"title": "t", "content": f"Vendor {secret} total 10"}).json()["id"]
     hits_b = client.get(f"/api/search?q={secret}", headers=hb).json()
     assert all(h.get("id") != doc_id for h in hits_b)
+
+
+def test_duplicate_detection_is_per_tenant(client, admin):
+    """Regression: another user's identical upload was reported as a duplicate (leaking its id/name)."""
+    _, ha = _signup_login(client)
+    _, hb = _signup_login(client)
+    payload = b"%PDF-1.4 tenant-dup-check " + uuid.uuid4().hex.encode()
+    ra = client.post("/api/documents/upload", headers=ha, files={"file": ("a.txt", b"Invoice INV-9 total $5.00 " + payload, "text/plain")})
+    rb = client.post("/api/documents/upload", headers=hb, files={"file": ("a.txt", b"Invoice INV-9 total $5.00 " + payload, "text/plain")})
+    assert ra.status_code == 201 and rb.status_code == 201
+    assert rb.json()["id"] != ra.json()["id"]

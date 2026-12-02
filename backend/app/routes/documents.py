@@ -77,12 +77,10 @@ async def batch_upload_documents(
             content_hash = hashlib.sha256(composite.encode("utf-8")).hexdigest()
 
             # Check duplicate within scope
-            dup_query = db.query(Document).filter(
-                Document.content_hash == content_hash,
-                Document.deleted_at.is_(None)
+            # Duplicates are per tenant: never reveal (or block on) another user's document
+            dup_query = filter_documents_for_user(db.query(Document), current_user).filter(
+                Document.content_hash == content_hash
             )
-            if current_user.organization_id:
-                dup_query = dup_query.filter(Document.organization_id == current_user.organization_id)
 
             existing_doc = dup_query.first()
             if existing_doc:
@@ -228,12 +226,10 @@ async def upload_document(
         content_hash = hashlib.sha256(composite_string.encode("utf-8")).hexdigest()
 
         # Check for duplicate upload within user's organization / scope
-        dup_query = db.query(Document).filter(
-            Document.content_hash == content_hash,
-            Document.deleted_at.is_(None)
+        # Duplicates are per tenant: never reveal (or block on) another user's document
+        dup_query = filter_documents_for_user(db.query(Document), current_user).filter(
+            Document.content_hash == content_hash
         )
-        if current_user.organization_id:
-            dup_query = dup_query.filter(Document.organization_id == current_user.organization_id)
 
         existing_doc = dup_query.first()
         if existing_doc:
