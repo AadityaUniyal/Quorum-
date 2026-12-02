@@ -1,8 +1,13 @@
 # Quorum
 
 **Invoice and document verification that refuses to guess.** Quorum reads a PDF or image, extracts the fields that matter,
-cross-checks them with independent agents and exact decimal arithmetic, and only auto-approves what it can verify.
-Everything else goes to a human reviewer with the evidence next to it.
+points every value back to where it is printed, re-does the arithmetic in exact decimals, and only auto-approves what it
+can verify. Everything else goes to a human reviewer with the evidence next to it.
+
+**Live:** [quorum-os.vercel.app](https://quorum-os.vercel.app) · sign up, then try one of the three sample invoices on the
+first screen (one of them has a tampered total).
+
+![Review: a tampered invoice. The total is boxed on the page, the arithmetic is shown not to hold, and the subtotal and tax are confirmed independently, so only the total is blamed.](docs/screenshots/review-tampered.png)
 
 > Status: working end-to-end (upload → extraction → verification → human review → export). Invoices are the first-class
 > document type; contracts, RFQs and purchase orders use simpler, best-effort extraction.
@@ -13,10 +18,11 @@ Everything else goes to a human reviewer with the evidence next to it.
 |---|---|
 | **Ingest** | PDF, PNG/JPG/TIFF, DOCX, TXT. Files are validated by magic bytes, de-duplicated by content hash, and stored durably in the database. |
 | **Read** | PDF text is rebuilt in *visual* reading order from word geometry (pdfium); text positioned off the page is ignored. Scans and photos go through Tesseract (the OCR path needs Tesseract installed and is not exercised by the automated tests). Unreadable files fail with a reason instead of producing placeholder text. |
+| **Locate** | Every extracted value is found again on the page (amounts by numeric value, dates by calendar value in any printed form, text by exact token run) and stored as a box in page coordinates with the printed line as evidence. A value that cannot be found gets no box: nothing is drawn at a guessed position. |
 | **Extract** | A layout-aware parser handles label-above-value headers, inline `Label: value`, right-aligned totals blocks, line-item tables, US/EU/Indian number formats, and GST splits (CGST+SGST). |
-| **Verify** | Seven agents (extractor, critic, auditor, compliance, reconciler, memory, summary). The critic rejects *plausible-looking wrong* values (e.g. an invoice number of "PAYMENT"); the auditor checks `subtotal + tax + shipping − discount = total` and `Σ line items = subtotal` in `Decimal`; the memory agent compares against the same vendor's earlier invoices (tenant-scoped). |
+| **Verify** | Seven agents (extractor, critic, auditor, compliance, reconciler, memory, summary). The critic rejects *plausible-looking wrong* values (e.g. an invoice number of "PAYMENT"); the auditor checks `subtotal + tax + shipping − discount = total` and `Σ line items = subtotal` in `Decimal`, and when they disagree it blames only the figure that no independent check confirms; the memory agent compares against the same vendor's earlier invoices (tenant-scoped). |
 | **Decide** | Required fields must be present and valid, arithmetic must hold, and confidence must clear the threshold, otherwise the document is routed to **Review**. |
-| **Review** | Lock-protected review queue, per-field corrections with provenance, approve / reject with reason, multi-stage approval, audit log, comments, webhooks. |
+| **Review** | The original page with every field boxed, the arithmetic verdict in one sentence, per-field calibrated confidence. Keyboard-driven (j/k, Enter to confirm, e to edit); a document cannot be approved until every uncertain field is confirmed or corrected. Lock-protected queue, per-field corrections with provenance, approve / reject with reason, multi-stage approval, audit log, comments, webhooks. |
 | **Prove** | Each verification is sealed with a SHA-256 Merkle root over the field set so later tampering is detectable. |
 
 ## Measured behaviour
@@ -50,6 +56,24 @@ regression test, not an accuracy claim.
 A broken sample (`test_documents/APEX_ACQUISITIONS_INV_2026_8892.pdf`, whose totals sit off-page and are invisible to a human)
 is correctly sent to review instead of being approved from hidden text.
 
+## Design decisions
+
+* **Accept less, but be right about it.** Auto-acceptance thresholds are chosen on out-of-fold predictions for a target
+  precision (≥ 98%), not for coverage. The cost of a wrong auto-approved total is much higher than one more human check.
+* **No guessed geometry.** A box on the page is a claim that the value is printed there. Grounding returns nothing rather
+  than an approximate position, and the review screen falls back to the extracted text when the original is unavailable.
+* **Blame, don't just flag.** "Subtotal + tax ≠ total" says one of three numbers is wrong. Line items that add up to the
+  subtotal, and a tax that is an exact rate of it, clear those two, so the reviewer is pointed at the one figure to check.
+* **Measured once, on held-out data.** The SROIE test split was run once after the code was frozen; every number in this
+  README and in the app comes from [docs/EVALUATION.md](docs/EVALUATION.md). Where it falls short is listed there too.
+* **Deterministic first, LLM optional.** Extraction, arithmetic and grounding work without any model API; LLMs, when
+  configured, only add critique, summaries and RAG.
+* **The verdict is the commit.** A document's status and the audit entry that explains it are written in one
+  transaction. Search indexing happens afterwards and is best effort, so an indexing outage cannot turn a verified
+  invoice into a failed one.
+* **"Proven without a person" means exactly that.** The headline rate counts processed documents with no review action
+  and no edited field. A reviewer approving a document unchanged is recorded, so it does not count as automatic.
+
 ## Architecture
 
 ```
@@ -60,9 +84,10 @@ Next.js 16 (Vercel) ──/api/* rewrite──►  FastAPI (Render, Docker)  ─
 ```
 
 * **Auth:** JWT in httpOnly cookies (plus Bearer), refresh rotation, bcrypt, zxcvbn password policy, TOTP 2FA, API keys, RBAC (ADMIN / REVIEWER / OPERATOR / VIEWER).
-* **Tenancy:** deny-by-default. Users see only their own documents (or their organization's); search, RAG, analytics, alerts, FinOps, and the memory agent are all scoped. Covered by tests.
+* **Tenancy:** deny-by-default. Users see only their own documents (or their organization's); search, RAG, analytics, the activity feed, alerts, FinOps, and the memory agent are all scoped. Covered by tests.
 * **Schema:** owned by Alembic (`alembic upgrade head` runs on boot in production). CI fails on drift.
-* **Without Redis/RabbitMQ** the app processes documents in-process; with them configured it uses the queue + outbox relay.
+* **Without Redis/RabbitMQ** the app processes documents in-process; with them configured it uses the queue. Each upload is handed off once by the request; the outbox relay only re-sends events still pending after 30 s (a request that died mid-way).
+* **PDFium is not thread-safe,** so every call into it (text layer, rasterising, page images) goes through one process-wide lock; concurrent uploads used to be able to crash the process.
 * **LLM use is optional.** Without a key, extraction and critique are deterministic. With Gemini/Groq configured the critic, summary and RAG can use them (not exercised in the automated tests).
 
 ## Run it locally
@@ -81,12 +106,16 @@ cd frontend && npm ci
 BACKEND_URL=http://127.0.0.1:8000 npm run dev       # http://localhost:3000
 ```
 
+Sample documents with checkable arithmetic (one tampered) are in [docs/samples](docs/samples), generated by
+`python scripts/make_sample_invoices.py`. `python scripts/take_screenshots.py` regenerates the screenshots in this README
+from a running local instance.
+
 Optional: install [Tesseract](https://github.com/tesseract-ocr/tesseract) for scanned PDFs and images. The first account you register becomes ADMIN.
 
 ## Tests
 
 ```bash
-cd backend && python -m pytest tests -q     # 36 tests: security & tenancy, extraction quality, product flow, algorithms
+cd backend && python -m pytest tests -q     # security & tenancy, extraction, grounding, arithmetic, product flow
 cd frontend && npm run typecheck && npm run lint
 ```
 
