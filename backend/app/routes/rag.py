@@ -291,15 +291,9 @@ def ask_rag(
         answer_text, raw_citations = local_extractive_rag(req.question, docs)
     else:
         try:
-            from google.genai import types
-
-            from app.services.llm import _create_gemini_client
+            from app.services.llm import _create_gemini_client, gemini_generate
             client = _create_gemini_client()
-            response = client.models.generate_content(
-                model=settings.LLM_MODEL,
-                contents=prompt,
-                config=types.GenerateContentConfig(temperature=0.1, max_output_tokens=1024),
-            )
+            response = gemini_generate(client, prompt, 0.1, 1024)
             raw_answer = response.text.strip()
             answer_text, raw_citations = _parse_llm_json(raw_answer)
         except Exception as e:
@@ -311,7 +305,8 @@ def ask_rag(
         from app.services.finops import record_token_usage
         prompt_tokens = max(1, len(prompt.split()) * 2)
         completion_tokens = max(1, len(answer_text.split()) * 2)
-        model_name = settings.LLM_MODEL if settings.LLM_PREFERRED_PROVIDER == "gemini" else "local-extractive"
+        from app.services.llm import active_gemini_model
+        model_name = active_gemini_model() if settings.LLM_PREFERRED_PROVIDER == "gemini" else "local-extractive"
         record_token_usage(
             db=db,
             model_name=model_name,
@@ -420,21 +415,12 @@ def stream_rag(
             answer_text = None
             if settings.LLM_PREFERRED_PROVIDER == "gemini" and settings.GEMINI_API_KEY:
                 try:
-                    from google.genai import types
-
-                    from app.services.llm import _create_gemini_client
+                    from app.services.llm import _create_gemini_client, gemini_generate
                     client = _create_gemini_client()
-                    # The model answers in JSON (answer + citations), so collect it and stream the parsed answer,
-                    # never the raw JSON.
-                    raw = "".join(
-                        chunk.text or ""
-                        for chunk in client.models.generate_content_stream(
-                            model=settings.LLM_MODEL,
-                            contents=prompt,
-                            config=types.GenerateContentConfig(temperature=0.1, max_output_tokens=1024),
-                        )
-                    )
-                    answer_text, raw_cits = _parse_llm_json(raw)
+                    # The model answers in JSON (answer + citations), so take the whole reply and stream the parsed
+                    # answer, never the raw JSON.
+                    response = await asyncio.to_thread(gemini_generate, client, prompt, 0.1, 1024)
+                    answer_text, raw_cits = _parse_llm_json(response.text or "")
                 except Exception as e:
                     logger.error(f"Gemini streaming error: {e}. Falling back to local RAG.")
                     answer_text = None

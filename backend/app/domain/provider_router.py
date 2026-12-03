@@ -87,12 +87,17 @@ class GeminiProvider(AIProvider):
     """Google Gemini cloud provider."""
 
     def __init__(self, api_key: str | None = None, model: str | None = None):
-        self.model = model or settings.LLM_MODEL
+        self._model = model  # None: whichever model is currently served (see app.services.llm.gemini_generate)
         self.api_key = api_key or settings.GEMINI_API_KEY
 
     @property
+    def model(self) -> str:
+        from app.services.llm import active_gemini_model
+        return self._model or active_gemini_model()
+
+    @property
     def name(self) -> str:
-        return f"Gemini({self.model})"
+        return "Gemini"
 
     @property
     def is_local(self) -> bool:
@@ -101,7 +106,6 @@ class GeminiProvider(AIProvider):
     async def generate_text(self, prompt: str, temperature: float = 0.2) -> str:
         try:
             from google import genai
-            from google.genai import types
         except Exception as exc:
             raise ProviderError(f"google-genai SDK is unavailable: {exc}") from exc
 
@@ -117,12 +121,8 @@ class GeminiProvider(AIProvider):
             else:
                 raise ProviderError("No Gemini or Vertex credentials configured.")
 
-            response = await asyncio.to_thread(
-                client.models.generate_content,
-                model=self.model,
-                contents=prompt,
-                config=types.GenerateContentConfig(temperature=temperature),
-            )
+            from app.services.llm import gemini_generate
+            response = await asyncio.to_thread(gemini_generate, client, prompt, temperature, None, self._model)
             return (response.text or "").strip()
         except Exception as e:
             raise ProviderError(f"Gemini API request failed: {e}") from e

@@ -4,6 +4,7 @@ Implements Roadmap 1.3: Agent retry with exponential backoff + LLM fallback chai
 """
 import asyncio
 import logging
+import re
 
 try:
     from google import genai
@@ -37,6 +38,104 @@ class LLMTimeoutError(LLMError):
 class LLMProviderError(LLMError):
     """Raised when a specific LLM provider fails"""
     pass
+
+
+class LLMConfigError(LLMError):
+    """A failure that retrying cannot fix (unknown model, rejected key, invalid request). Never retried."""
+    pass
+
+
+# Provider error markers for failures that are permanent for this request, and for "that model is gone".
+_PERMANENT_MARKERS = (
+    "NOT_FOUND", "PERMISSION_DENIED", "UNAUTHENTICATED", "API_KEY_INVALID", "INVALID_ARGUMENT",
+    "model_not_found", "model_decommissioned", "invalid_api_key",
+)
+_MISSING_MODEL_MARKERS = ("NOT_FOUND", "model_not_found", "model_decommissioned", "does not exist")
+# Name fragments of models that are not general text models, or are previews that can disappear without notice.
+_NOT_GENERAL_PURPOSE = (
+    "embedding", "lite", "preview", "exp", "tts", "image", "live", "audio", "vision", "thinking", "8b", "learnlm", "aqa",
+)
+
+
+def is_permanent_error(err: BaseException | str) -> bool:
+    return any(m in str(err) for m in _PERMANENT_MARKERS)
+
+
+def is_missing_model_error(err: BaseException | str) -> bool:
+    return any(m in str(err) for m in _MISSING_MODEL_MARKERS)
+
+
+def pick_gemini_model(names: list[str]) -> str | None:
+    """The newest stable, general-purpose Flash model among the names the API serves ("models/" prefix optional)."""
+
+    def version(n: str) -> tuple[int, int]:
+        m = re.search(r"gemini-(\d+)(?:\.(\d+))?", n)
+        return (int(m.group(1)), int(m.group(2) or 0)) if m else (-1, 0)
+
+    flash = [n.removeprefix("models/") for n in names if "flash" in n]
+    stable = [n for n in flash if not any(t in n for t in _NOT_GENERAL_PURPOSE)]
+    pool = stable or [n for n in flash if "embedding" not in n]
+    # Highest version first; among equals the shortest name, i.e. the plain alias rather than a pinned build.
+    return max(pool, key=lambda n: (version(n), -len(n)), default=None)
+
+
+def pick_groq_model(ids: list[str]) -> str | None:
+    """A general chat model among the ids Groq serves, preferring the large Llama 'versatile' family."""
+    usable = [
+        i for i in ids
+        if not any(t in i for t in ("whisper", "guard", "tts", "playai", "orpheus", "compound", "prompt"))
+    ]
+    for family in ("versatile", "llama", "gpt-oss", "qwen"):
+        hits = sorted(i for i in usable if family in i)
+        if hits:
+            return hits[-1]
+    return usable[0] if usable else None
+
+
+# Set once a configured model turns out to be retired, so later calls go straight to the working one.
+_gemini_model_override: str | None = None
+_groq_model_override: str | None = None
+
+
+def active_gemini_model() -> str:
+    return _gemini_model_override or settings.LLM_MODEL
+
+
+def active_groq_model() -> str:
+    return _groq_model_override or settings.GROQ_MODEL
+
+
+def _discover_gemini_model(client) -> str | None:
+    try:
+        names = [
+            m.name for m in client.models.list()
+            if m.name and (not m.supported_actions or "generateContent" in m.supported_actions)
+        ]
+    except Exception as e:
+        logger.warning(f"Could not list Gemini models: {e}")
+        return None
+    return pick_gemini_model(names)
+
+
+def gemini_generate(client, prompt: str, temperature: float = 0.2, max_tokens: int | None = None, model: str | None = None):
+    """generate_content that survives model retirement: if the model is gone, switch to the newest served Flash
+    model once (remembered for the process) and say so in the log. Synchronous; run it in a thread from async code."""
+    global _gemini_model_override
+    model = model or active_gemini_model()
+    config = types.GenerateContentConfig(temperature=temperature, max_output_tokens=max_tokens)
+    try:
+        return client.models.generate_content(model=model, contents=prompt, config=config)
+    except Exception as err:
+        if not is_missing_model_error(err):
+            raise
+        replacement = _discover_gemini_model(client)
+        if not replacement or replacement == model:
+            raise
+        logger.warning(
+            f"Gemini model {model} is no longer served; using {replacement}. Set LLM_MODEL={replacement} to make it permanent."
+        )
+        _gemini_model_override = replacement
+        return client.models.generate_content(model=replacement, contents=prompt, config=config)
 
 
 def _create_gemini_client():
@@ -101,55 +200,31 @@ async def call_llm_with_retry(
     Raises:
         LLMError: If all retries fail
     """
-    model_name = model_name or settings.LLM_MODEL
+    model_name = model_name or active_gemini_model()
     timeout = timeout or settings.LLM_TIMEOUT_SECONDS
 
     try:
         client = _create_gemini_client()
-
-        try:
-            response = await asyncio.wait_for(
-                asyncio.to_thread(
-                    client.models.generate_content,
-                    model=model_name,
-                    contents=prompt,
-                    config=types.GenerateContentConfig(
-                        temperature=temperature,
-                        max_output_tokens=max_tokens,
-                    )
-                ),
-                timeout=timeout
-            )
-        except Exception as initial_err:
-            # Handle model deprecation/404 by attempting gemini-1.5-flash
-            if ("NOT_FOUND" in str(initial_err) or "404" in str(initial_err)) and model_name != "gemini-1.5-flash":
-                logger.warning(f"Gemini model {model_name} not found. Retrying with gemini-1.5-flash...")
-                response = await asyncio.wait_for(
-                    asyncio.to_thread(
-                        client.models.generate_content,
-                        model="gemini-1.5-flash",
-                        contents=prompt,
-                        config=types.GenerateContentConfig(
-                            temperature=temperature,
-                            max_output_tokens=max_tokens,
-                        )
-                    ),
-                    timeout=timeout
-                )
-            else:
-                raise initial_err
-
+        response = await asyncio.wait_for(
+            asyncio.to_thread(gemini_generate, client, prompt, temperature, max_tokens, model_name),
+            timeout=timeout,
+        )
         if not response or not response.text:
-            raise LLMProviderError(f"Empty response from {model_name}")
-
+            raise LLMProviderError(f"Empty response from {active_gemini_model()}")
         return response.text.strip()
 
     except TimeoutError:
         logger.warning(f"LLM request to {model_name} timed out after {timeout}s")
         raise LLMTimeoutError(f"Request timed out after {timeout}s")
 
+    except LLMError:
+        raise
+
     except Exception as e:
         logger.error(f"LLM provider error with {model_name}: {e}")
+        # A retired model or a rejected key fails the same way on every attempt: report it once, don't retry.
+        if is_permanent_error(e):
+            raise LLMConfigError(f"Provider error: {e}") from e
         raise LLMProviderError(f"Provider error: {e}") from e
 
 
@@ -164,25 +239,47 @@ async def call_groq(
     Call Groq API for ultra-low latency LLM inference.
     Complements Gemini with sub-500ms response times and failover protection.
     """
+    global _groq_model_override
     if not settings.GROQ_API_KEY:
         raise LLMProviderError("GROQ_API_KEY is not configured")
 
     try:
         from groq import AsyncGroq
         client = AsyncGroq(api_key=settings.GROQ_API_KEY)
-        chosen_model = model or settings.GROQ_MODEL
-        completion = await asyncio.wait_for(
-            client.chat.completions.create(
-                messages=[{"role": "user", "content": prompt}],
-                model=chosen_model,
-                temperature=temperature,
-                max_tokens=max_tokens,
-            ),
-            timeout=timeout,
-        )
+        chosen_model = model or active_groq_model()
+
+        async def complete(name: str):
+            return await asyncio.wait_for(
+                client.chat.completions.create(
+                    messages=[{"role": "user", "content": prompt}],
+                    model=name,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                ),
+                timeout=timeout,
+            )
+
+        try:
+            completion = await complete(chosen_model)
+        except Exception as err:
+            if not is_missing_model_error(err):
+                raise
+            served = [m.id for m in (await client.models.list()).data]
+            replacement = pick_groq_model(served)
+            if not replacement or replacement == chosen_model:
+                raise
+            logger.warning(
+                f"Groq model {chosen_model} is no longer served; using {replacement}. "
+                f"Set GROQ_MODEL={replacement} to make it permanent."
+            )
+            _groq_model_override = chosen_model = replacement
+            completion = await complete(chosen_model)
+
         if not completion.choices or not completion.choices[0].message.content:
             raise LLMProviderError(f"Empty response from Groq ({chosen_model})")
         return completion.choices[0].message.content.strip()
+    except LLMError:
+        raise
     except Exception as e:
         logger.warning(f"Groq API error: {e}")
         raise LLMProviderError(f"Groq error: {e}") from e
@@ -205,7 +302,7 @@ async def call_llm_with_fallback(
 ) -> tuple[str, str]:
     """
     Call LLM with enterprise multi-provider fallback chain:
-    Primary (Gemini 3.6-flash) → High-Speed Secondary (Groq) → Tertiary (Ollama) → Offline Heuristic.
+    Primary (Gemini, LLM_MODEL) → High-Speed Secondary (Groq) → Tertiary (Ollama) → Offline Heuristic.
 
     Returns:
         tuple[str, str]: (response_text, provider_used)
@@ -215,13 +312,13 @@ async def call_llm_with_fallback(
     # 1. Preferred Provider: Groq (if explicitly preferred)
     if settings.LLM_PREFERRED_PROVIDER == "groq" and settings.GROQ_API_KEY:
         try:
-            logger.info(f"Attempting Groq LLM: {settings.GROQ_MODEL}")
+            logger.info(f"Attempting Groq LLM: {active_groq_model()}")
             response = await call_groq(prompt=prompt, temperature=temperature, max_tokens=max_tokens)
-            logger.info(f"✓ Groq succeeded: {settings.GROQ_MODEL}")
-            return response, f"groq:{settings.GROQ_MODEL}"
+            logger.info(f"✓ Groq succeeded: {active_groq_model()}")
+            return response, f"groq:{active_groq_model()}"
         except Exception as e:
             logger.warning(f"✗ Groq failed: {e}")
-            errors.append(f"Groq ({settings.GROQ_MODEL}): {e}")
+            errors.append(f"Groq ({active_groq_model()}): {e}")
 
     # 2. Preferred Provider: Local Ollama (if preferred)
     if settings.LLM_PREFERRED_PROVIDER == "local" and settings.LLM_FALLBACK_ENABLED and _ollama_reachable():
@@ -237,29 +334,24 @@ async def call_llm_with_fallback(
     # 3. Primary Provider: Google Gemini
     if settings.GEMINI_API_KEY or settings.GOOGLE_CLOUD_PROJECT:
         try:
-            logger.info(f"Attempting primary Gemini LLM: {settings.LLM_MODEL}")
-            response = await call_llm_with_retry(
-                prompt=prompt,
-                model_name=settings.LLM_MODEL,
-                temperature=temperature,
-                max_tokens=max_tokens
-            )
-            logger.info(f"✓ Primary Gemini succeeded: {settings.LLM_MODEL}")
-            return response, f"primary:{settings.LLM_MODEL}"
+            logger.info(f"Attempting primary Gemini LLM: {active_gemini_model()}")
+            response = await call_llm_with_retry(prompt=prompt, temperature=temperature, max_tokens=max_tokens)
+            logger.info(f"✓ Primary Gemini succeeded: {active_gemini_model()}")
+            return response, f"primary:{active_gemini_model()}"
         except Exception as e:
             logger.warning(f"✗ Primary Gemini failed: {e}")
-            errors.append(f"Primary ({settings.LLM_MODEL}): {e}")
+            errors.append(f"Primary ({active_gemini_model()}): {e}")
 
     # 4. Secondary Provider: Groq (Ultra-fast failover if Gemini fails or is unconfigured)
     if settings.LLM_FALLBACK_ENABLED and settings.GROQ_API_KEY and settings.LLM_PREFERRED_PROVIDER != "groq":
         try:
-            logger.info(f"Attempting secondary Groq LLM: {settings.GROQ_MODEL}")
+            logger.info(f"Attempting secondary Groq LLM: {active_groq_model()}")
             response = await call_groq(prompt=prompt, temperature=temperature, max_tokens=max_tokens)
-            logger.info(f"✓ Secondary Groq succeeded: {settings.GROQ_MODEL}")
-            return response, f"secondary_groq:{settings.GROQ_MODEL}"
+            logger.info(f"✓ Secondary Groq succeeded: {active_groq_model()}")
+            return response, f"secondary_groq:{active_groq_model()}"
         except Exception as e:
             logger.warning(f"✗ Secondary Groq failed: {e}")
-            errors.append(f"Secondary Groq ({settings.GROQ_MODEL}): {e}")
+            errors.append(f"Secondary Groq ({active_groq_model()}): {e}")
 
     # 5. Tertiary Provider: Local Ollama
     if settings.LLM_FALLBACK_ENABLED and settings.LLM_PREFERRED_PROVIDER != "local" and _ollama_reachable():

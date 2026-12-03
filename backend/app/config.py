@@ -71,7 +71,8 @@ class Settings(BaseSettings):
     GOOGLE_CLOUD_LOCATION: str = os.getenv("GOOGLE_CLOUD_LOCATION", "us-central1")
     GOOGLE_GENAI_USE_ENTERPRISE: bool = os.getenv("GOOGLE_GENAI_USE_ENTERPRISE", "true").lower() in ("true", "1", "t")
     EMBEDDING_PROVIDER: str = os.getenv("EMBEDDING_PROVIDER", "local")  # "local" or "gemini"
-    LLM_MODEL: str = os.getenv("LLM_MODEL", "gemini-2.0-flash")
+    # If this model is retired, app.services.llm switches to the newest served Flash model and logs which one.
+    LLM_MODEL: str = os.getenv("LLM_MODEL", "gemini-2.5-flash")
     LLM_OFFLINE_MOCK_FALLBACK: bool = os.getenv("LLM_OFFLINE_MOCK_FALLBACK", "false").lower() in ("true", "1", "t")
 
     # Groq High-Speed Secondary Inference
