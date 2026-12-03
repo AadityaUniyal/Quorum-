@@ -316,30 +316,41 @@ def get_spend_by_vendor(
         cutoff = datetime.now(UTC) - timedelta(days=days)
         base_docs = base_docs.filter(Document.created_at >= cutoff)
 
-    results = db.query(
-        Document.vendor_name,
-        func.count(Document.id).label("invoice_count"),
-        func.count(Document.total_amount).label("with_total"),
-        func.sum(Document.total_amount).label("total_spend"),
-        func.avg(Document.total_amount).label("avg_amount"),
-        func.avg(Document.consensus_score).label("avg_consensus")
-    ).filter(
-        Document.id.in_(base_docs.with_entities(Document.id)),
-        Document.vendor_name.isnot(None)
-    ).group_by(Document.vendor_name).order_by(func.sum(Document.total_amount).desc()).limit(20).all()
+    # One row per (vendor, currency): amounts in different currencies are never added together.
+    doc_ids = base_docs.with_entities(Document.id)
+    currency_of = dict(
+        db.query(ExtractedField.document_id, func.coalesce(ExtractedField.consensus_value, ExtractedField.extracted_value))
+        .filter(ExtractedField.document_id.in_(doc_ids), ExtractedField.field_key == "currency")
+        .all()
+    )
+    groups: dict[tuple[str, str | None], dict[str, Any]] = {}
+    for doc_id, vendor, total, consensus in (
+        db.query(Document.id, Document.vendor_name, Document.total_amount, Document.consensus_score)
+        .filter(Document.id.in_(doc_ids), Document.vendor_name.isnot(None))
+        .all()
+    ):
+        code = (currency_of.get(doc_id) or "").strip().upper()[:3] or None
+        g = groups.setdefault((vendor, code), {"n": 0, "totals": [], "scores": []})
+        g["n"] += 1
+        if total is not None:
+            g["totals"].append(float(total))
+        g["scores"].append(float(consensus if consensus is not None else 1.0))
 
-    return [
+    rows = [
         {
-            "vendor_name": r.vendor_name or "Unknown Vendor",
-            "invoice_count": r.invoice_count,
+            "vendor_name": vendor or "Unknown Vendor",
+            "currency": code,
+            "invoice_count": g["n"],
             # invoices whose total is not confirmed yet (e.g. flagged for review) are counted but not summed
-            "without_total": r.invoice_count - r.with_total,
-            "total_spend": round(float(r.total_spend or 0.0), 2),
-            "avg_invoice_value": round(float(r.avg_amount or 0.0), 2),
-            "confidence": round(float(r.avg_consensus or 1.0) * 100, 1)
+            "without_total": g["n"] - len(g["totals"]),
+            "total_spend": round(sum(g["totals"]), 2),
+            "avg_invoice_value": round(sum(g["totals"]) / len(g["totals"]), 2) if g["totals"] else 0.0,
+            "confidence": round(sum(g["scores"]) / len(g["scores"]) * 100, 1),
         }
-        for r in results
+        for (vendor, code), g in groups.items()
     ]
+    rows.sort(key=lambda r: r["total_spend"], reverse=True)
+    return rows[:20]
 
 
 @router.get("/volume-trends")

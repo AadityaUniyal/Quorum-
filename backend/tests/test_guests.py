@@ -116,3 +116,49 @@ def test_production_only_makes_listed_emails_admin(client, monkeypatch):
     monkeypatch.setattr(settings, "ADMIN_EMAILS", f"someone@example.com, {owner.upper()}")
     r = client.post("/api/auth/register", json={"email": owner, "password": PASSWORD, "full_name": "O"})
     assert r.status_code == 201 and r.json()["role"] == "ADMIN"
+
+
+def test_only_an_admin_can_change_the_shared_synonym_dictionary(client):
+    from app.config import settings
+    from app.services.local_engine import load_local_synonyms, save_local_synonyms
+
+    original = load_local_synonyms()  # the dictionary is a tracked file: put it back afterwards
+    try:
+        _synonym_checks(client, settings)
+    finally:
+        save_local_synonyms(original)
+
+
+def _synonym_checks(client, settings):
+    g = _guest(client)
+    assert client.post("/api/documents/settings/synonyms", headers=g, json={"vendor": ["pwned"]}).status_code == 403
+
+    admin_email = f"adm-{uuid.uuid4().hex[:8]}@example.com"
+    old = settings.ADMIN_EMAILS
+    settings.ADMIN_EMAILS = admin_email
+    try:
+        client.post("/api/auth/register", json={"email": admin_email, "password": PASSWORD, "full_name": "A"})
+    finally:
+        settings.ADMIN_EMAILS = old
+    tok = client.post("/api/auth/login", json={"email": admin_email, "password": PASSWORD}).json()["access_token"]
+    client.cookies.clear()
+    a = {"Authorization": f"Bearer {tok}"}
+    assert client.post("/api/documents/settings/synonyms", headers=a, json={"x" * 61: ["y"]}).status_code == 422
+    assert client.post("/api/documents/settings/synonyms", headers=a, json={str(i): ["y"] for i in range(201)}).status_code == 422
+    r = client.post("/api/documents/settings/synonyms", headers=a, json={" Vendor ": ["Supplier", "supplier", " "]})
+    assert r.status_code == 200
+    assert client.get("/api/documents/settings/synonyms", headers=a).json() == {"vendor": ["supplier"]}
+
+
+def test_spend_by_vendor_keeps_each_currency_separate(client):
+    from pathlib import Path
+
+    samples = Path(__file__).resolve().parents[2] / "frontend" / "public" / "samples"
+    g = _guest(client)  # a fresh workspace, so only these two invoices are in scope
+    _upload(client, g, samples / "harbor-lane-INV-2026-0412.pdf")
+    _upload(client, g, samples / "meridian-cloud-MC-88213.pdf")
+
+    rows = client.get("/api/analytics/spend-by-vendor", headers=g).json()
+    by_currency = {r["currency"]: r for r in rows}
+    assert set(by_currency) == {"USD", "GBP"}, rows
+    assert all(r["invoice_count"] == 1 and r["total_spend"] > 0 for r in rows)

@@ -24,6 +24,12 @@ router = APIRouter(prefix="/api/documents", tags=["documents"])
 # Role permissions
 admin_or_operator = RoleChecker([UserRole.ADMIN, UserRole.OPERATOR])
 any_user = RoleChecker([UserRole.ADMIN, UserRole.OPERATOR, UserRole.REVIEWER, UserRole.VIEWER])
+admin_only = RoleChecker([UserRole.ADMIN])
+
+# The synonym dictionary is one file shared by every account, so only an admin may change it, and its size is bounded.
+MAX_SYNONYM_TERMS = 200
+MAX_SYNONYMS_PER_TERM = 20
+MAX_SYNONYM_LENGTH = 60
 
 
 class BatchUploadResponse(BaseModel):
@@ -694,9 +700,23 @@ def get_synonyms(current_user: User = Depends(any_user)):
 
 
 @router.post("/settings/synonyms")
-def update_synonyms(data: dict[str, list[str]], current_user: User = Depends(admin_or_operator)):
+def update_synonyms(data: dict[str, list[str]], current_user: User = Depends(admin_only)):
     from app.services.local_engine import save_local_synonyms
-    save_local_synonyms(data)
+
+    if len(data) > MAX_SYNONYM_TERMS:
+        raise HTTPException(status_code=422, detail=f"At most {MAX_SYNONYM_TERMS} terms.")
+    clean: dict[str, list[str]] = {}
+    for term, alts in data.items():
+        key = term.strip().lower()
+        words = list(dict.fromkeys(a.strip().lower() for a in alts if a.strip()))
+        if not key or not words:
+            continue
+        if len(words) > MAX_SYNONYMS_PER_TERM:
+            raise HTTPException(status_code=422, detail=f"At most {MAX_SYNONYMS_PER_TERM} synonyms for '{key[:30]}'.")
+        if len(key) > MAX_SYNONYM_LENGTH or any(len(w) > MAX_SYNONYM_LENGTH for w in words):
+            raise HTTPException(status_code=422, detail=f"Terms and synonyms are limited to {MAX_SYNONYM_LENGTH} characters.")
+        clean[key] = words
+    save_local_synonyms(clean)
     return {"status": "success", "message": "Synonyms updated successfully."}
 
 
