@@ -5,6 +5,7 @@ Implements Roadmap 1.3: Agent retry with exponential backoff + LLM fallback chai
 import asyncio
 import logging
 import re
+import time
 
 try:
     from google import genai
@@ -43,6 +44,37 @@ class LLMProviderError(LLMError):
 class LLMConfigError(LLMError):
     """A failure that retrying cannot fix (unknown model, rejected key, invalid request). Never retried."""
     pass
+
+
+class LLMBusyError(LLMError):
+    """The provider is rate-limited or overloaded. Not retried: the call moves on to the next provider, and this
+    provider is skipped until its cool-down ends."""
+    pass
+
+
+_BUSY_MARKERS = (
+    "RESOURCE_EXHAUSTED", "rate_limit_exceeded", "Too Many Requests", "UNAVAILABLE", "overloaded", "high demand",
+)
+_cooldown_until: dict[str, float] = {}
+
+
+def is_busy_error(err: BaseException | str) -> bool:
+    return any(m in str(err) for m in _BUSY_MARKERS)
+
+
+def cooling_down(provider: str) -> bool:
+    return time.monotonic() < _cooldown_until.get(provider, 0.0)
+
+
+def start_cooldown(provider: str, err: BaseException | str) -> float:
+    """Skip `provider` for as long as it asked (\"retry in 45.6s\"), else 60s for a quota error or 20s for overload."""
+    text = str(err)
+    asked = re.search(r"retry in ([\d.]+)\s*s", text, re.IGNORECASE) or re.search(r"retryDelay'?:\s*'(\d+)s", text)
+    default = 60.0 if ("RESOURCE_EXHAUSTED" in text or "rate_limit" in text or "Too Many" in text) else 20.0
+    seconds = min(float(asked.group(1)), 300.0) if asked else default
+    _cooldown_until[provider] = time.monotonic() + seconds
+    logger.warning(f"{provider} is rate-limited or overloaded; using the next provider for {seconds:.0f}s.")
+    return seconds
 
 
 # Provider error markers for failures that are permanent for this request, and for "that model is gone".
@@ -85,10 +117,15 @@ def pick_groq_model(ids: list[str]) -> str | None:
         i for i in ids
         if not any(t in i for t in ("whisper", "guard", "tts", "playai", "orpheus", "compound", "prompt"))
     ]
+
+    def size(i: str) -> int:
+        """Parameter count in billions from the id ('...-120b' -> 120), compared as a number, not as text."""
+        return max((int(n) for n in re.findall(r"(\d+)b\b", i)), default=0)
+
     for family in ("versatile", "llama", "gpt-oss", "qwen"):
-        hits = sorted(i for i in usable if family in i)
+        hits = [i for i in usable if family in i]
         if hits:
-            return hits[-1]
+            return max(hits, key=lambda i: (size(i), i))
     return usable[0] if usable else None
 
 
@@ -221,6 +258,11 @@ async def call_llm_with_retry(
         raise
 
     except Exception as e:
+        # Rate limits and overload: waiting seconds here would only delay the document, so hand over to the next
+        # provider now and skip Gemini until it has recovered.
+        if is_busy_error(e):
+            start_cooldown("gemini", e)
+            raise LLMBusyError(f"Gemini busy: {str(e)[:160]}") from e
         logger.error(f"LLM provider error with {model_name}: {e}")
         # A retired model or a rejected key fails the same way on every attempt: report it once, don't retry.
         if is_permanent_error(e):
@@ -281,6 +323,9 @@ async def call_groq(
     except LLMError:
         raise
     except Exception as e:
+        if is_busy_error(e):
+            start_cooldown("groq", e)
+            raise LLMBusyError(f"Groq busy: {str(e)[:160]}") from e
         logger.warning(f"Groq API error: {e}")
         raise LLMProviderError(f"Groq error: {e}") from e
 
@@ -310,7 +355,7 @@ async def call_llm_with_fallback(
     errors = []
 
     # 1. Preferred Provider: Groq (if explicitly preferred)
-    if settings.LLM_PREFERRED_PROVIDER == "groq" and settings.GROQ_API_KEY:
+    if settings.LLM_PREFERRED_PROVIDER == "groq" and settings.GROQ_API_KEY and not cooling_down("groq"):
         try:
             logger.info(f"Attempting Groq LLM: {active_groq_model()}")
             response = await call_groq(prompt=prompt, temperature=temperature, max_tokens=max_tokens)
@@ -332,7 +377,9 @@ async def call_llm_with_fallback(
             errors.append(f"Local ({settings.OLLAMA_MODEL}): {e}")
 
     # 3. Primary Provider: Google Gemini
-    if settings.GEMINI_API_KEY or settings.GOOGLE_CLOUD_PROJECT:
+    if (settings.GEMINI_API_KEY or settings.GOOGLE_CLOUD_PROJECT) and cooling_down("gemini"):
+        errors.append("Primary (Gemini): cooling down after a rate limit")
+    elif settings.GEMINI_API_KEY or settings.GOOGLE_CLOUD_PROJECT:
         try:
             logger.info(f"Attempting primary Gemini LLM: {active_gemini_model()}")
             response = await call_llm_with_retry(prompt=prompt, temperature=temperature, max_tokens=max_tokens)
@@ -343,7 +390,10 @@ async def call_llm_with_fallback(
             errors.append(f"Primary ({active_gemini_model()}): {e}")
 
     # 4. Secondary Provider: Groq (Ultra-fast failover if Gemini fails or is unconfigured)
-    if settings.LLM_FALLBACK_ENABLED and settings.GROQ_API_KEY and settings.LLM_PREFERRED_PROVIDER != "groq":
+    if (
+        settings.LLM_FALLBACK_ENABLED and settings.GROQ_API_KEY and settings.LLM_PREFERRED_PROVIDER != "groq"
+        and not cooling_down("groq")
+    ):
         try:
             logger.info(f"Attempting secondary Groq LLM: {active_groq_model()}")
             response = await call_groq(prompt=prompt, temperature=temperature, max_tokens=max_tokens)

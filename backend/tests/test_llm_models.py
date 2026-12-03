@@ -12,9 +12,11 @@ from app.services import llm
 def _reset_overrides():
     llm._gemini_model_override = None
     llm._groq_model_override = None
+    llm._cooldown_until.clear()
     yield
     llm._gemini_model_override = None
     llm._groq_model_override = None
+    llm._cooldown_until.clear()
 
 
 def test_picks_the_newest_stable_flash_model():
@@ -42,6 +44,20 @@ def test_picks_a_general_groq_chat_model():
     assert llm.pick_groq_model(served) == "llama-3.3-70b-versatile"
     assert llm.pick_groq_model(["whisper-large-v3", "openai/gpt-oss-120b"]) == "openai/gpt-oss-120b"
     assert llm.pick_groq_model(["whisper-large-v3"]) is None
+
+
+def test_groq_sizes_compare_as_numbers_not_text():
+    # As text "openai/gpt-oss-20b" sorts after "openai/gpt-oss-120b"; production picked the small model this way.
+    assert llm.pick_groq_model(["openai/gpt-oss-20b", "openai/gpt-oss-120b", "whisper-large-v3"]) == "openai/gpt-oss-120b"
+
+
+def test_cooldown_uses_the_delay_the_provider_asks_for():
+    quota = "429 RESOURCE_EXHAUSTED ... Please retry in 45.66937843s. ... 'retryDelay': '45s'"
+    assert llm.is_busy_error(quota) and not llm.is_permanent_error(quota)
+    assert 45 <= llm.start_cooldown("gemini", quota) < 46
+    assert llm.cooling_down("gemini") and not llm.cooling_down("groq")
+    assert llm.start_cooldown("groq", "503 UNAVAILABLE: high demand") == 20
+    assert llm.start_cooldown("x", "RESOURCE_EXHAUSTED") == 60
 
 
 def test_classifies_permanent_errors():
@@ -105,3 +121,30 @@ def test_a_rejected_key_is_reported_once_not_retried(monkeypatch):
     with pytest.raises(llm.LLMConfigError):
         asyncio.run(llm.call_llm_with_retry("hi"))
     assert len(calls) == 1
+
+
+def test_a_rate_limited_gemini_hands_over_to_groq_at_once_and_is_then_skipped(monkeypatch):
+    gemini_calls, groq_calls = [], []
+
+    class Limited(_FakeModels):
+        def generate_content(self, model, contents, config):
+            gemini_calls.append(model)
+            raise RuntimeError("429 RESOURCE_EXHAUSTED. Quota exceeded. Please retry in 45s.")
+
+    async def fake_groq(prompt, **kw):
+        groq_calls.append(prompt)
+        return "groq answer"
+
+    monkeypatch.setattr(llm, "_create_gemini_client", lambda: SimpleNamespace(models=Limited(["gemini-2.5-flash"])))
+    monkeypatch.setattr(llm, "call_groq", fake_groq)
+    monkeypatch.setattr(llm.settings, "GEMINI_API_KEY", "test-key")
+    monkeypatch.setattr(llm.settings, "GROQ_API_KEY", "test-key")
+    monkeypatch.setattr(llm.settings, "LLM_PREFERRED_PROVIDER", "gemini")
+    monkeypatch.setattr(llm.settings, "LLM_FALLBACK_ENABLED", True)
+
+    assert asyncio.run(llm.call_llm_with_fallback("first"))[0] == "groq answer"
+    assert len(gemini_calls) == 1  # no retries against a quota error
+
+    assert asyncio.run(llm.call_llm_with_fallback("second"))[0] == "groq answer"
+    assert len(gemini_calls) == 1  # skipped while cooling down
+    assert groq_calls == ["first", "second"]
