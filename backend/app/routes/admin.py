@@ -12,7 +12,7 @@ from app.limiter import limiter
 from app.models.auth import User
 from app.routes.auth import get_current_user
 
-router = APIRouter(prefix="/admin", tags=["admin"])
+router = APIRouter(prefix="/api/admin", tags=["admin"])
 logger = logging.getLogger(__name__)
 
 BASE_LOGS_DIR = Path(getattr(settings, "LOG_DIR", Path(__file__).resolve().parent.parent / "logs")).resolve()
@@ -44,6 +44,15 @@ def delete_user(request: Request, user_id: str, db: Session = Depends(get_db), _
     db.delete(user)
     db.commit()
     return {"detail": "User deleted"}
+
+@router.get("/ai-status")
+@limiter.limit("30/minute")
+def ai_status(request: Request, _: User = Depends(admin_user)):
+    """Live state of the AI providers in this process: configured or not, the model each is really using (after any
+    switch away from a retired one), rate-limit cool-downs, call counts, last error, and LLM cache hit rate."""
+    from app.services.llm import provider_status
+    return provider_status()
+
 
 @router.get("/logs")
 @limiter.limit("10/minute")

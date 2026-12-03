@@ -48,7 +48,7 @@ class Citation(BaseModel):
     filename: str
     field_key: str | None = None
     quote: str
-    verified: bool = True
+    verified: bool = False  # true only when the quote is found in the document's text
 
 
 class RagChatMessage(BaseModel):
@@ -68,6 +68,8 @@ class RagAskResponse(BaseModel):
     answer: str
     citations: list[Citation] = []
     latency_ms: int
+    # Who produced the answer: "primary:<gemini model>", "secondary_groq:<model>", "cache", or "local-extractive".
+    answered_by: str = "local-extractive"
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -216,6 +218,57 @@ def _parse_llm_json(raw: str) -> tuple[str, list[dict]]:
         return answer, []
 
 
+LOCAL_ANSWERER = "local-extractive"
+
+
+def _ai_configured() -> bool:
+    return bool(settings.GEMINI_API_KEY or settings.GOOGLE_CLOUD_PROJECT or settings.GROQ_API_KEY) or (
+        settings.LLM_PREFERRED_PROVIDER == "local"
+    )
+
+
+async def _answer(question: str, docs: list[Document], prompt: str) -> tuple[str, list[dict], str]:
+    """Answer with the full provider chain (Gemini, then Groq, then Ollama); fall back to the local extractive engine
+    when no provider answers or the reply is unusable. Returns (answer, raw citations, who answered)."""
+    from app.services.llm import LLMError, call_llm_with_fallback, local_extractive_rag
+
+    if _ai_configured():
+        try:
+            raw, provider = await call_llm_with_fallback(prompt, temperature=0.1, max_tokens=1024)
+            if provider != "offline_fallback":
+                answer, citations = _parse_llm_json(raw)
+                if answer and answer.strip():
+                    return answer.strip(), citations, provider
+                logger.warning(f"Ask: {provider} returned no usable answer; using the local engine.")
+        except LLMError as e:
+            logger.warning(f"Ask: no AI provider answered ({str(e)[:200]}); using the local engine.")
+    answer, citations = local_extractive_rag(question, docs)
+    return answer, citations, LOCAL_ANSWERER
+
+
+def _resolve_citations(raw_citations: list[dict], docs: list[Document]) -> list[dict]:
+    """Keep only citations that point at a document in this question (matched by id, else by filename) and mark each
+    as verified only if its quote is really in that document's text. A model can invent ids; those are dropped."""
+    by_id = {str(d.id): d for d in docs}
+    by_name = {d.filename: d for d in docs}
+    out = []
+    for c in raw_citations or []:
+        if not isinstance(c, dict):
+            continue
+        doc = by_id.get(str(c.get("document_id", ""))) or by_name.get(c.get("filename", ""))
+        if doc is None:
+            continue
+        quote = str(c.get("quote", "") or "")
+        out.append({
+            "document_id": str(doc.id),
+            "filename": doc.filename,
+            "field_key": str(c["field_key"]) if c.get("field_key") not in (None, "") else None,
+            "quote": quote,
+            "verified": _verify_citation(quote, doc.ocr_text or ""),
+        })
+    return out
+
+
 def _verify_citation(quote: str, doc_text: str) -> bool:
     """Verify cited text using exact or consecutive token n-gram matching."""
     if not quote or not doc_text:
@@ -286,27 +339,15 @@ def ask_rag(
     context = _build_context(docs)
     prompt = _citation_prompt(req.question, context, history_str)
 
-    from app.services.llm import local_extractive_rag
-    if settings.LLM_PREFERRED_PROVIDER != "gemini":
-        answer_text, raw_citations = local_extractive_rag(req.question, docs)
-    else:
-        try:
-            from app.services.llm import _create_gemini_client, gemini_generate
-            client = _create_gemini_client()
-            response = gemini_generate(client, prompt, 0.1, 1024)
-            raw_answer = response.text.strip()
-            answer_text, raw_citations = _parse_llm_json(raw_answer)
-        except Exception as e:
-            logger.error(f"LLM error in RAG: {e}. Falling back to local extractive RAG.")
-            answer_text, raw_citations = local_extractive_rag(req.question, docs)
+    # This endpoint is sync (FastAPI runs it in a worker thread, with no event loop), so drive the async chain here.
+    answer_text, raw_citations, answered_by = asyncio.run(_answer(req.question, docs, prompt))
 
-    # Record FinOps token usage metrics
+    # Record FinOps token usage metrics (estimated from word counts; providers bill on their own tokenizers)
     try:
         from app.services.finops import record_token_usage
         prompt_tokens = max(1, len(prompt.split()) * 2)
         completion_tokens = max(1, len(answer_text.split()) * 2)
-        from app.services.llm import active_gemini_model
-        model_name = active_gemini_model() if settings.LLM_PREFERRED_PROVIDER == "gemini" else "local-extractive"
+        model_name = answered_by.split(":", 1)[-1]
         record_token_usage(
             db=db,
             model_name=model_name,
@@ -318,22 +359,7 @@ def ask_rag(
     except Exception as e:
         logger.warning(f"Failed to record token usage: {e}")
 
-    # Map citations back to real document filenames and verify provenance
-    doc_map = {str(d.id): d.filename for d in docs}
-    doc_text_map = {str(d.id): (d.ocr_text or "") for d in docs}
-
-    citations = []
-    for c in raw_citations:
-        doc_id = c.get("document_id", "")
-        quote = c.get("quote", "")
-        is_verified = _verify_citation(quote, doc_text_map.get(doc_id, ""))
-        citations.append(Citation(
-            document_id=doc_id,
-            filename=doc_map.get(doc_id, c.get("filename", "Unknown")),
-            field_key=c.get("field_key"),
-            quote=quote,
-            verified=is_verified,
-        ))
+    citations = [Citation(**c) for c in _resolve_citations(raw_citations, docs)]
 
     # Update session history
     history.append({"role": "user", "content": req.question})
@@ -365,6 +391,7 @@ def ask_rag(
         answer=answer_text,
         citations=citations,
         latency_ms=latency_ms,
+        answered_by=answered_by,
     )
 
 
@@ -409,45 +436,19 @@ def stream_rag(
     async def _stream_tokens() -> AsyncGenerator[str, None]:
         yield f"data: {json.dumps({'type': 'start', 'session_id': session_id})}\n\n"
 
-        raw_cits = []
         try:
-            from app.services.llm import local_extractive_rag
-            answer_text = None
-            if settings.LLM_PREFERRED_PROVIDER == "gemini" and settings.GEMINI_API_KEY:
-                try:
-                    from app.services.llm import _create_gemini_client, gemini_generate
-                    client = _create_gemini_client()
-                    # The model answers in JSON (answer + citations), so take the whole reply and stream the parsed
-                    # answer, never the raw JSON.
-                    response = await asyncio.to_thread(gemini_generate, client, prompt, 0.1, 1024)
-                    answer_text, raw_cits = _parse_llm_json(response.text or "")
-                except Exception as e:
-                    logger.error(f"Gemini streaming error: {e}. Falling back to local RAG.")
-                    answer_text = None
-            if not answer_text:
-                answer_text, raw_cits = local_extractive_rag(req.question, docs)
+            # The model answers in JSON (answer + citations), so take the whole reply and stream the parsed answer,
+            # never the raw JSON.
+            answer_text, raw_cits, answered_by = await _answer(req.question, docs, prompt)
 
             for i, word in enumerate(answer_text.split(" ")):
                 chunk = word if i == 0 else " " + word
                 yield f"data: {json.dumps({'type': 'token', 'content': chunk})}\n\n"
                 await asyncio.sleep(0.01)
 
-            # Parse citations and verify
-            doc_map = {str(d.id): d.filename for d in docs}
-            doc_text_map = {str(d.id): (d.ocr_text or "") for d in docs}
-            citations = [
-                {
-                    "document_id": c.get("document_id", ""),
-                    "filename": doc_map.get(c.get("document_id", ""), c.get("filename", "Unknown")),
-                    "field_key": c.get("field_key"),
-                    "quote": c.get("quote", ""),
-                    "verified": _verify_citation(c.get("quote", ""), doc_text_map.get(c.get("document_id", ""), "")),
-                }
-                for c in raw_cits
-            ]
-
+            citations = _resolve_citations(raw_cits, docs)
             yield f"data: {json.dumps({'type': 'citations', 'citations': citations})}\n\n"
-            yield f"data: {json.dumps({'type': 'done', 'session_id': session_id})}\n\n"
+            yield f"data: {json.dumps({'type': 'done', 'session_id': session_id, 'answered_by': answered_by})}\n\n"
 
             # Save history
             history.append({"role": "user", "content": req.question})

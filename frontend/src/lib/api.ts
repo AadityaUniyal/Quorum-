@@ -924,8 +924,10 @@ export const api = {
   ): Promise<{
     session_id: string;
     answer: string;
-    citations: { document_id: string; filename: string; field_key?: string; quote: string }[];
+    citations: { document_id: string; filename: string; field_key?: string; quote: string; verified?: boolean }[];
     latency_ms: number;
+    /** "primary:<gemini model>", "secondary_groq:<model>", "cache" or "local-extractive" */
+    answered_by?: string;
   }> => {
     return request("/api/rag/ask", {
       method: "POST",

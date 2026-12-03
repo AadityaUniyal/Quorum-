@@ -192,9 +192,71 @@ def release_redis_semaphore(name: str, owner_id: str):
     except Exception as exc:
         logger.warning(f"Error releasing Redis semaphore '{name}': {exc}")
 
+class LocalTTLCache:
+    """Bounded in-process cache with per-key expiry and LRU eviction, used when Redis is not configured.
+
+    Single-process only (the free-tier deployment runs one worker), so it never needs cross-process invalidation.
+    """
+
+    def __init__(self, max_entries: int = 512):
+        from collections import OrderedDict
+        from threading import Lock
+
+        self.max_entries = max_entries
+        self._data: OrderedDict[str, tuple[float, str]] = OrderedDict()
+        self._lock = Lock()
+        self.hits = 0
+        self.misses = 0
+
+    def get(self, key: str) -> str | None:
+        import time
+        with self._lock:
+            item = self._data.get(key)
+            if item is None or item[0] < time.monotonic():
+                if item is not None:
+                    del self._data[key]
+                self.misses += 1
+                return None
+            self._data.move_to_end(key)
+            self.hits += 1
+            return item[1]
+
+    def set(self, key: str, value: str, ttl: int) -> None:
+        import time
+        with self._lock:
+            self._data[key] = (time.monotonic() + ttl, value)
+            self._data.move_to_end(key)
+            while len(self._data) > self.max_entries:
+                self._data.popitem(last=False)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._data.clear()
+
+    def stats(self) -> dict:
+        with self._lock:
+            looked_up = self.hits + self.misses
+            return {
+                "entries": len(self._data),
+                "max_entries": self.max_entries,
+                "hits": self.hits,
+                "misses": self.misses,
+                "hit_rate": round(self.hits / looked_up, 3) if looked_up else None,
+            }
+
+
+local_cache = LocalTTLCache()
+
+
+def cache_backend() -> str:
+    return "redis" if settings.redis_configured else "in-process"
+
+
 async def cache_get(key: str) -> str | None:
-    """Get a value from async Redis client."""
+    """Read a cached value from Redis, or from the in-process cache when Redis is not configured."""
     import asyncio
+    if not settings.redis_configured:
+        return local_cache.get(key)
     try:
         client = get_redis_async_client()
         return await asyncio.wait_for(client.get(key), timeout=2.5)
@@ -203,8 +265,11 @@ async def cache_get(key: str) -> str | None:
         return None
 
 async def cache_set(key: str, value: str, ttl: int = 3600) -> bool:
-    """Set a value in async Redis client with a TTL."""
+    """Cache a value with a TTL in Redis, or in the in-process cache when Redis is not configured."""
     import asyncio
+    if not settings.redis_configured:
+        local_cache.set(key, value, ttl)
+        return True
     try:
         client = get_redis_async_client()
         await asyncio.wait_for(client.setex(key, ttl, value), timeout=2.5)

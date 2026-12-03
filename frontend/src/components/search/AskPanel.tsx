@@ -23,6 +23,25 @@ interface Turn {
   answer?: string;
   citations?: Citation[];
   error?: string;
+  answeredBy?: string;
+  latencyMs?: number;
+}
+
+/** Who wrote the answer, in words: "primary:gemini-3.8-flash" -> "Gemini (gemini-3.8-flash)". */
+export function describeAnswerer(by?: string): string {
+  if (!by) return '';
+  const [kind, model] = by.includes(':') ? [by.slice(0, by.indexOf(':')), by.slice(by.indexOf(':') + 1)] : [by, ''];
+  const name: Record<string, string> = {
+    primary: 'Gemini',
+    groq: 'Groq',
+    secondary_groq: 'Groq',
+    local: 'Ollama',
+    tertiary: 'Ollama',
+    cache: 'a saved answer to the same question',
+    'local-extractive': "Quorum's built-in search (no AI provider was available)",
+  };
+  const who = name[kind] ?? kind;
+  return model ? `${who} (${model})` : who;
 }
 
 export function AskPanel({
@@ -58,7 +77,13 @@ export function AskPanel({
       setSessionId(res.session_id);
       setTurns((t) => {
         const copy = [...t];
-        copy[copy.length - 1] = { ...copy[copy.length - 1], answer: res.answer, citations: res.citations as Citation[] };
+        copy[copy.length - 1] = {
+          ...copy[copy.length - 1],
+          answer: res.answer,
+          citations: res.citations as Citation[],
+          answeredBy: res.answered_by,
+          latencyMs: res.latency_ms,
+        };
         return copy;
       });
     },
@@ -137,6 +162,12 @@ export function AskPanel({
               ) : (
                 <>
                   <p className="whitespace-pre-wrap text-[13px] leading-relaxed text-zinc-300">{t.answer}</p>
+                  {t.answeredBy && (
+                    <p className="text-[12px] text-zinc-500">
+                      Answered by {describeAnswerer(t.answeredBy)}
+                      {t.latencyMs !== undefined && <span className="tabular"> · {(t.latencyMs / 1000).toFixed(1)} s</span>}
+                    </p>
+                  )}
                   {!!t.citations?.length && (
                     <ul className="space-y-2 border-l border-white/[0.08] pl-3">
                       {t.citations.map((c, j) => (

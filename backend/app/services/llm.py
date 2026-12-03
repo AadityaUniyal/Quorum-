@@ -330,6 +330,54 @@ async def call_groq(
         raise LLMProviderError(f"Groq error: {e}") from e
 
 
+_provider_stats: dict[str, dict] = {}
+
+
+def _record(provider: str, err: BaseException | None = None) -> None:
+    from datetime import UTC, datetime
+    s = _provider_stats.setdefault(provider, {"ok": 0, "failed": 0, "last_ok_at": None, "last_error": None})
+    now = datetime.now(UTC).isoformat(timespec="seconds")
+    if err is None:
+        s["ok"] += 1
+        s["last_ok_at"] = now
+    else:
+        s["failed"] += 1
+        # First line only, capped: provider messages are descriptive but long, and never contain the key.
+        s["last_error"] = {"at": now, "message": str(err).splitlines()[0][:240]}
+
+
+def provider_status() -> dict:
+    """What an operator needs to see at a glance: which providers are set up, which model each is really using,
+    whether one is cooling down after a rate limit, and how calls have gone since this process started."""
+    from app.services.cache import cache_backend, local_cache
+
+    now = time.monotonic()
+
+    def provider(name: str, configured: bool, configured_model: str, active_model: str) -> dict:
+        remaining = max(0.0, _cooldown_until.get(name, 0.0) - now)
+        return {
+            "configured": configured,
+            "configured_model": configured_model,
+            "active_model": active_model,
+            "switched_from_retired_model": active_model != configured_model,
+            "cooling_down_seconds": round(remaining) if remaining else 0,
+            **_provider_stats.get(name, {"ok": 0, "failed": 0, "last_ok_at": None, "last_error": None}),
+        }
+
+    return {
+        "preferred_provider": settings.LLM_PREFERRED_PROVIDER,
+        "fallback_enabled": settings.LLM_FALLBACK_ENABLED,
+        "providers": {
+            "gemini": provider(
+                "gemini", bool(settings.GEMINI_API_KEY or settings.GOOGLE_CLOUD_PROJECT),
+                settings.LLM_MODEL, active_gemini_model(),
+            ),
+            "groq": provider("groq", bool(settings.GROQ_API_KEY), settings.GROQ_MODEL, active_groq_model()),
+        },
+        "cache": {"backend": cache_backend(), **(local_cache.stats() if cache_backend() == "in-process" else {})},
+    }
+
+
 def _ollama_reachable() -> bool:
     """Only try Ollama when its server actually answers (probe cached for 60s), never pay a timeout per call."""
     from urllib.parse import urlparse
@@ -360,9 +408,11 @@ async def call_llm_with_fallback(
             logger.info(f"Attempting Groq LLM: {active_groq_model()}")
             response = await call_groq(prompt=prompt, temperature=temperature, max_tokens=max_tokens)
             logger.info(f"✓ Groq succeeded: {active_groq_model()}")
+            _record("groq")
             return response, f"groq:{active_groq_model()}"
         except Exception as e:
             logger.warning(f"✗ Groq failed: {e}")
+            _record("groq", e)
             errors.append(f"Groq ({active_groq_model()}): {e}")
 
     # 2. Preferred Provider: Local Ollama (if preferred)
@@ -384,9 +434,11 @@ async def call_llm_with_fallback(
             logger.info(f"Attempting primary Gemini LLM: {active_gemini_model()}")
             response = await call_llm_with_retry(prompt=prompt, temperature=temperature, max_tokens=max_tokens)
             logger.info(f"✓ Primary Gemini succeeded: {active_gemini_model()}")
+            _record("gemini")
             return response, f"primary:{active_gemini_model()}"
         except Exception as e:
             logger.warning(f"✗ Primary Gemini failed: {e}")
+            _record("gemini", e)
             errors.append(f"Primary ({active_gemini_model()}): {e}")
 
     # 4. Secondary Provider: Groq (Ultra-fast failover if Gemini fails or is unconfigured)
@@ -398,9 +450,11 @@ async def call_llm_with_fallback(
             logger.info(f"Attempting secondary Groq LLM: {active_groq_model()}")
             response = await call_groq(prompt=prompt, temperature=temperature, max_tokens=max_tokens)
             logger.info(f"✓ Secondary Groq succeeded: {active_groq_model()}")
+            _record("groq")
             return response, f"secondary_groq:{active_groq_model()}"
         except Exception as e:
             logger.warning(f"✗ Secondary Groq failed: {e}")
+            _record("groq", e)
             errors.append(f"Secondary Groq ({active_groq_model()}): {e}")
 
     # 5. Tertiary Provider: Local Ollama
