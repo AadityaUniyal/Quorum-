@@ -110,6 +110,58 @@ jobs:
           cd frontend
           npm run build
 
+  browser-e2e:
+    name: Browser E2E & Accessibility (WCAG 2.2 AA)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      BACKEND_URL: http://127.0.0.1:8000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: 'frontend/package-lock.json'
+
+      - name: Install backend and browser
+        run: |
+          pip install -r backend/requirements.txt playwright
+          python -m playwright install --with-deps chromium
+
+      - name: Build the frontend as it ships (standalone server)
+        run: |
+          cd frontend
+          npm ci
+          npm run build
+          cp -r .next/static .next/standalone/.next/static
+          cp -r public .next/standalone/public
+
+      - name: Start backend and frontend
+        run: |
+          cd backend
+          DATABASE_URL=sqlite:///./e2e.db           JWT_SECRET_KEY=$(python -c "import secrets; print(secrets.token_urlsafe(48))")           PORT=8000 ENVIRONMENT=development DEBUG=false COOKIE_SECURE=false           APP_BASE_URL=http://127.0.0.1:3100 LLM_OFFLINE_MOCK_FALLBACK=true           nohup python entrypoint.py > ../backend.log 2>&1 &
+          cd ../frontend/.next/standalone
+          PORT=3100 HOSTNAME=127.0.0.1 nohup node server.js > ../../../frontend.log 2>&1 &
+          for i in $(seq 1 60); do
+            curl -fs http://127.0.0.1:3100/health/live >/dev/null && echo "up after $((i*3))s" && exit 0
+            sleep 3
+          done
+          echo "servers did not start"; exit 1
+
+      - name: Click "Try it now" in a real browser and audit every screen with axe
+        run: python scripts/e2e_browser.py --base http://127.0.0.1:3100
+
+      - name: Server logs
+        if: failure()
+        run: |
+          tail -n 80 backend.log || true
+          tail -n 40 frontend.log || true
+
   docker-build:
     name: Docker Build Verification
     runs-on: ubuntu-latest

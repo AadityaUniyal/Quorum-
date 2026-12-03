@@ -80,6 +80,9 @@ is correctly sent to review instead of being approved from hidden text.
   other user) instead of switching the UI to fake data. Guests cannot create API keys, 2FA or crawls, are deleted with
   everything they made after a day, and can keep their work by creating an account. Expired guests are purged when the
   next one is created, so no scheduler is needed.
+* **Accessibility is a test, not a promise.** Secondary text uses a gray chosen by measured contrast (≥ 4.7:1 on every
+  surface), inactive states are dimmed with color rather than opacity, and the page overlay boxes are pointer shortcuts
+  for the full-size field list, which is what keyboard and screen-reader users get. CI fails on any axe violation.
 * **No "first sign-up wins".** In production only the emails in `ADMIN_EMAILS` become admin, so a public URL cannot be
   taken over by whoever registers first.
 * **"Proven without a person" means exactly that.** The headline rate counts processed documents with no review action
@@ -129,10 +132,14 @@ Optional: install [Tesseract](https://github.com/tesseract-ocr/tesseract) for sc
 cd backend && python -m pytest tests -q     # security & tenancy, extraction, grounding, arithmetic, product flow, guests
 cd frontend && npm run typecheck && npm run lint
 python scripts/smoke_live.py https://quorum-os.vercel.app --guest   # the one-click demo, end to end, on the live site
+python scripts/e2e_browser.py --base http://localhost:3100           # real browser: one click, every screen, axe audit
 ```
 
 CI runs the backend suite twice, on SQLite and on Postgres 16 (with every migration applied and checked against the
-models), lints and builds the frontend, and builds both containers. A scheduled workflow keeps the free backend awake
+models), lints and builds the frontend, and builds both containers. It also builds the frontend exactly as it ships,
+starts both servers, and drives a real Chromium through the one-click demo; every screen (landing, review, overview,
+documents, search, analytics, accuracy, web sources, settings) must have **zero WCAG 2.2 AA violations in axe-core**
+and fit a 375 px phone screen without sideways scrolling. A scheduled workflow keeps the free backend awake
 and runs the live smoke test once a day.
 
 ## Deploy
