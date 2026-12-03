@@ -1,5 +1,5 @@
 # ============================================================================
-# DocIntel AI Platform - Worker Dockerfile (Multi-Stage)
+# Quorum background worker (RabbitMQ consumer), built with backend/ as the context
 # ============================================================================
 FROM python:3.11-slim AS builder
 
@@ -24,8 +24,8 @@ RUN pip install --no-cache-dir --upgrade pip setuptools wheel \
 FROM python:3.11-slim AS runtime
 
 LABEL maintainer="Aaditya Uniyal" \
-      org.opencontainers.image.title="DocIntel Background Worker" \
-      org.opencontainers.image.description="RabbitMQ consumer worker for the DocIntel AI platform"
+      org.opencontainers.image.title="Quorum worker" \
+      org.opencontainers.image.description="RabbitMQ consumer that processes Quorum documents"
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

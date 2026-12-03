@@ -1,7 +1,7 @@
 # Deploying Quorum: Vercel (frontend) + Render (backend) + Neon (database)
 
 ```
-Browser ──► Vercel (Next.js)  ── rewrites /api/*, /health, /admin ──►  Render (FastAPI, Docker)  ──►  Neon Postgres
+Browser ──► Vercel (Next.js)  ── rewrites /api/*, /health ──►  Render (FastAPI, Docker)  ──►  Neon Postgres
             same-origin, so cookies are first-party and no CORS               alembic upgrade head on every boot
 ```
 
@@ -44,14 +44,6 @@ The browser only ever talks to your Vercel domain. Next.js proxies `/api/*` to R
    The build **fails on purpose** if `BACKEND_URL` is missing, so you never ship a site proxying to a wrong host.
    Leave `NEXT_PUBLIC_API_URL` unset.
 3. Deploy, then open the site.
-
-## Your current setup (as found on 2026-12-02)
-- Render service **quorum-backend** (`srv-dbnmc5jrjlhs7398fntg`, free, Oregon, autoDeploy from `main`) is running the *old* code.
-- Its Render Postgres (`quorum-db`) is a free instance that **expires 2026-12-08**. Neon replaces it.
-- Neon project **quorum** (`rough-fog-19247326`, aws-us-west-2) was created; migrations `0001`/`0002` were applied and verified there.
-
-**Order matters.** Push the new code first, *then* set the Render env vars (`DATABASE_URL` = Neon, `JWT_SECRET_KEY`, ...).
-Changing them while the old code is still deployed would make the old `create_all` build an old-style schema inside the Neon database.
 
 ## 4. Smoke test (do this, in order)
 1. `https://<vercel>/health/live` returns alive (proves the proxy works).

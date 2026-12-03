@@ -29,7 +29,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   startGuest: async () => {
     set({ isLoading: true });
     try {
-      localStorage.removeItem('docintel_explicit_logout');
+      localStorage.removeItem('quorum_explicit_logout');
       await api.startGuest();
       await get().loadUser();
       if (!get().isAuthenticated) throw new Error('The guest workspace could not be opened. Try again.');
@@ -41,7 +41,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   login: async (email: string, password: string, totpCode?: string) => {
     set({ isLoading: true });
     try {
-      localStorage.removeItem('docintel_explicit_logout');
+      localStorage.removeItem('quorum_explicit_logout');
       await api.login(email, password, totpCode); // throws on bad credentials / 2FA required
       await get().loadUser();
       if (!get().isAuthenticated) throw new Error('Signed in, but the session could not be loaded.');
@@ -74,7 +74,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
     clearLegacyTokens();
     if (typeof window !== 'undefined') {
-      localStorage.setItem('docintel_explicit_logout', 'true');
+      localStorage.setItem('quorum_explicit_logout', 'true');
     }
     api.logout().catch(() => {});
     set({ user: null, isAuthenticated: false });
@@ -82,7 +82,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   loadUser: async () => {
     if (typeof window !== 'undefined') {
-      const explicitLogout = localStorage.getItem('docintel_explicit_logout');
+      const explicitLogout = localStorage.getItem('quorum_explicit_logout');
       if (explicitLogout) {
         set({ user: null, isAuthenticated: false, sessionChecked: true });
         return;

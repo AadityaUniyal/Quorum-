@@ -75,9 +75,9 @@ def _send_webhook_request_sync(
                 content=raw_body,
                 headers={
                     "Content-Type": "application/json",
-                    "User-Agent": "DocIntelWebhookStudio/2.0",
-                    "X-Googi-Event-ID": idempotency_key,
-                    "X-DocIntel-Signature-256": f"sha256={signature}"
+                    "User-Agent": "Quorum-Webhooks/1.0",
+                    "X-Quorum-Event-ID": idempotency_key,
+                    "X-Quorum-Signature-256": f"sha256={signature}"
                 },
                 timeout=5.0
             )

@@ -50,10 +50,6 @@ const nextConfig: NextConfig = {
         destination: `${backendUrl}/api/:path*`,
       },
       {
-        source: "/admin/:path*",
-        destination: `${backendUrl}/admin/:path*`,
-      },
-      {
         source: "/health",
         destination: `${backendUrl}/health`,
       },

@@ -354,7 +354,7 @@ def export_to_quickbooks(doc: Any) -> dict[str, Any]:
             "PrivateNote": f"Processed via Quorum Multi-Agent Consensus (Score: {doc.consensus_score or 1.0:.2f})",
             "Line": lines
         },
-        "DocIntelMetadata": {
+        "QuorumMetadata": {
             "document_id": str(doc.id),
             "filename": doc.filename,
             "consensus_score": doc.consensus_score,

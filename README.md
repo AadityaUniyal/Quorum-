@@ -58,7 +58,7 @@ European) with known answers, corrupts the total on half of them, and runs the r
 tampered totals caught, 0 false approvals on 30 documents. These layouts are ones the parser was built for, so this is a
 regression test, not an accuracy claim.
 
-A broken sample (`test_documents/APEX_ACQUISITIONS_INV_2026_8892.pdf`, whose totals sit off-page and are invisible to a human)
+A broken sample ([`offpage_totals_invoice.pdf`](backend/tests/fixtures/offpage_totals_invoice.pdf), whose totals sit off-page and are invisible to a human)
 is correctly sent to review instead of being approved from hidden text.
 
 ## Design decisions
@@ -102,7 +102,7 @@ Next.js 16 (Vercel) ──/api/* rewrite──►  FastAPI (Render, Docker)  ─
 * **Schema:** owned by Alembic (`alembic upgrade head` runs on boot in production). CI fails on drift.
 * **Without Redis/RabbitMQ** the app processes documents in-process; with them configured it uses the queue. Each upload is handed off once by the request; the outbox relay only re-sends events still pending after 30 s (a request that died mid-way).
 * **PDFium is not thread-safe,** so every call into it (text layer, rasterising, page images) goes through one process-wide lock; concurrent uploads used to be able to crash the process.
-* **LLM use is optional.** Without a key, extraction and critique are deterministic. With Gemini/Groq configured the critic, summary and RAG can use them (not exercised in the automated tests).
+* **LLM use is optional.** Without a key, extraction and critique are deterministic. With Gemini/Groq configured the critic, summary and RAG (Ask) use them, falling back from Gemini to Groq to Ollama; a provider that is rate-limited is skipped for its cool-down, and a retired model name is replaced by the newest one the provider serves. Ask citations are kept only for the selected documents and each quote is checked against the document text. The tests mock the providers; real API calls are not part of CI.
 
 ## Run it locally
 
@@ -152,7 +152,7 @@ Vercel (frontend) + Render (backend) + Neon (database): see **[DEPLOY.md](DEPLOY
 * Free-tier hosting sleeps when idle and has no Redis/RabbitMQ; use a single backend instance. The UI retries through a
   cold start (up to 75 s, with a notice) and the keep-warm workflow makes one rare.
 * The vector index (ChromaDB) lives on local disk; uploaded files are durable (stored in Postgres), the semantic-search index is not.
-* Tokens are still kept in `localStorage` alongside cookies; refresh-token reuse detection and 2FA-secret encryption are open items. See [AUDIT.md](AUDIT.md).
+* Tokens are still kept in `localStorage` alongside cookies; refresh-token reuse detection and 2FA-secret encryption are open items. See [SECURITY.md](SECURITY.md).
 * No third-party compliance certification (SOC 2, ISO 27001, HIPAA) is claimed.
 
 ## License

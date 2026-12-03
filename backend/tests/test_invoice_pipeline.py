@@ -63,9 +63,8 @@ def test_garbage_extraction_is_never_approved():
 
 def test_offpage_invisible_text_is_ignored():
     """The shipped sample has its totals positioned off-page (invisible to a human); we must not read them."""
-    sample = Path(__file__).resolve().parents[2] / ".." / "test_documents" / "APEX_ACQUISITIONS_INV_2026_8892.pdf"
-    if not sample.exists():
-        pytest.skip("sample document not present")
+    sample = Path(__file__).resolve().parent / "fixtures" / "offpage_totals_invoice.pdf"
+    assert sample.exists(), "fixture missing"
     text = perform_ocr(str(sample), sample.name, "PDF")
     got = extract_invoice_fields(text)
     assert got["vendor_name"] == "APEX TECHNOLOGIES GLOBAL LTD."

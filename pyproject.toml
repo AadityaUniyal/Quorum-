@@ -5,13 +5,11 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "quorum-os"
 version = "1.0.0"
-description = "Quorum OS: Enterprise Document Analytics, Multi-Agent Consensus & Real-Time Financial Verification Engine"
+description = "Invoice and document verification: grounded extraction, exact arithmetic checks and human review"
 readme = "README.md"
 requires-python = ">=3.11"
 license = {text = "MIT"}
-authors = [
-    {name = "Quorum Systems Architecture", email = "architecture@quorum.os"}
-]
+authors = [{name = "Aaditya Uniyal"}]
 
 [tool.ruff]
 target-version = "py311"
@@ -34,7 +32,6 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "backend/alembic/*" = ["F401", "I001", "E402"]
-"alembic/*" = ["F401", "I001", "E402"]
 
 [tool.ruff.format]
 quote-style = "double"

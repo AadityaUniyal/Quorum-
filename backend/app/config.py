@@ -39,7 +39,7 @@ class Settings(BaseSettings):
 
     # Security & Auth Config
     # Dev-only default. ConfigValidator refuses to boot in production with this value.
-    DEV_JWT_SECRET: str = "docintel_dev_secret_key_change_in_production_32bytes_minimum"
+    DEV_JWT_SECRET: str = "quorum_dev_only_jwt_secret_never_use_in_production_32b"
     JWT_SECRET_KEY: str = os.getenv("JWT_SECRET_KEY") or os.getenv("SECRET_KEY") or DEV_JWT_SECRET
     JWT_SECRET_KEYS_ROTATION: str = os.getenv("JWT_SECRET_KEYS_ROTATION", "")  # Comma-separated previous valid keys
     JWT_ALGORITHM: str = "HS256"
@@ -57,12 +57,12 @@ class Settings(BaseSettings):
     MINIO_ENDPOINT: str = os.getenv("MINIO_ENDPOINT", "localhost:9000")
     MINIO_ACCESS_KEY: str = os.getenv("MINIO_ACCESS_KEY", "minioadmin")
     MINIO_SECRET_KEY: str = os.getenv("MINIO_SECRET_KEY", "minioadmin")
-    MINIO_BUCKET: str = os.getenv("MINIO_BUCKET", "docintel-uploads")
+    MINIO_BUCKET: str = os.getenv("MINIO_BUCKET", "quorum-uploads")
     MINIO_SECURE: bool = os.getenv("MINIO_SECURE", "false").lower() in ("true", "1", "t")
     AWS_REGION: str = os.getenv("AWS_REGION", "us-east-1")
     AWS_ACCESS_KEY_ID: str | None = os.getenv("AWS_ACCESS_KEY_ID")
     AWS_SECRET_ACCESS_KEY: str | None = os.getenv("AWS_SECRET_ACCESS_KEY")
-    S3_BUCKET_NAME: str = os.getenv("S3_BUCKET_NAME", "docintel-uploads")
+    S3_BUCKET_NAME: str = os.getenv("S3_BUCKET_NAME", "quorum-uploads")
 
     # AI Config
     GEMINI_API_KEY: str | None = os.getenv("GEMINI_API_KEY")

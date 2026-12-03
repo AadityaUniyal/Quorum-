@@ -71,7 +71,7 @@ def is_allowed_by_robots(url: str) -> bool:
         robots_url = f"{scheme}://{netloc}/robots.txt"
         parser = urllib.robotparser.RobotFileParser()
         try:
-            resp = httpx.get(robots_url, timeout=3.0, headers={"User-Agent": "GoogiBot/1.0"})
+            resp = httpx.get(robots_url, timeout=3.0, headers={"User-Agent": "QuorumBot/1.0"})
             if resp.status_code == 200:
                 parser.parse(resp.text.splitlines())
             elif resp.status_code == 404:
@@ -83,7 +83,7 @@ def is_allowed_by_robots(url: str) -> bool:
             parser.allow_all = True
         _robots_cache[netloc] = parser
 
-    return _robots_cache[netloc].can_fetch("GoogiBot/1.0", url)
+    return _robots_cache[netloc].can_fetch("QuorumBot/1.0", url)
 
 
 def crawl_url_task(db: Session, seed_url: str, max_depth: int = 2) -> list[str]:
@@ -110,7 +110,7 @@ def crawl_url_task(db: Session, seed_url: str, max_depth: int = 2) -> list[str]:
     sitemap_url = f"{seed_parsed.scheme}://{seed_parsed.netloc}/sitemap.xml"
     sitemap_urls = []
     try:
-        resp_sitemap = httpx.get(sitemap_url, timeout=3.0, headers={"User-Agent": "GoogiBot/1.0"})
+        resp_sitemap = httpx.get(sitemap_url, timeout=3.0, headers={"User-Agent": "QuorumBot/1.0"})
         if resp_sitemap.status_code == 200:
             import xml.etree.ElementTree as ET
             root = ET.fromstring(resp_sitemap.content)
@@ -157,7 +157,7 @@ def crawl_url_task(db: Session, seed_url: str, max_depth: int = 2) -> list[str]:
             resp = httpx.get(
                 current_url,
                 timeout=5.0,
-                headers={"User-Agent": "GoogiBot/1.0"},
+                headers={"User-Agent": "QuorumBot/1.0"},
                 follow_redirects=True
             )
             if resp.status_code != 200:

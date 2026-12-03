@@ -3,18 +3,18 @@ version: '3.8'
 services:
   db:
     image: postgres:15-alpine
-    container_name: doc_intel_db
+    container_name: quorum_db
     restart: unless-stopped
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-docintel}
+      POSTGRES_DB: ${POSTGRES_DB:-quorum}
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgrespassword}
     volumes:
       - db_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-docintel}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-quorum}"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -22,7 +22,7 @@ services:
 
   rabbitmq:
     image: rabbitmq:3-management-alpine
-    container_name: doc_intel_rabbitmq
+    container_name: quorum_rabbitmq
     restart: unless-stopped
     ports:
       - "${RABBITMQ_PORT:-5672}:5672"
@@ -46,7 +46,7 @@ services:
 
   redis:
     image: redis:7-alpine
-    container_name: doc_intel_redis
+    container_name: quorum_redis
     restart: unless-stopped
     ports:
       - "${REDIS_PORT:-6379}:6379"
@@ -66,7 +66,7 @@ services:
 
   minio:
     image: minio/minio:latest
-    container_name: doc_intel_minio
+    container_name: quorum_minio
     restart: unless-stopped
     command: server /data --console-address ":9001"
     ports:
@@ -86,7 +86,7 @@ services:
 
   ollama:
     image: ollama/ollama:latest
-    container_name: doc_intel_ollama
+    container_name: quorum_ollama
     restart: unless-stopped
     ports:
       - "11434:11434"
@@ -103,12 +103,12 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
-    container_name: doc_intel_backend
+    container_name: quorum_backend
     ports:
       - "8000:8000"
     environment:
       - ENVIRONMENT=${ENVIRONMENT:-development}
-      - DATABASE_URL=postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgrespassword}@db:5432/${POSTGRES_DB:-docintel}
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgrespassword}@db:5432/${POSTGRES_DB:-quorum}
       - RABBITMQ_HOST=rabbitmq
       - RABBITMQ_PORT=5672
       - RABBITMQ_USER=${RABBITMQ_USER:-guest}
@@ -120,7 +120,7 @@ services:
       - MINIO_ENDPOINT=minio:9000
       - MINIO_ACCESS_KEY=${MINIO_ACCESS_KEY:-minioadmin}
       - MINIO_SECRET_KEY=${MINIO_SECRET_KEY:-minioadmin}
-      - MINIO_BUCKET=${MINIO_BUCKET:-docintel-uploads}
+      - MINIO_BUCKET=${MINIO_BUCKET:-quorum-uploads}
       - OLLAMA_BASE_URL=http://ollama:11434
       - OLLAMA_MODEL=${OLLAMA_MODEL:-llama3.1:8b}
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
@@ -154,10 +154,10 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile.worker
-    container_name: doc_intel_worker
+    container_name: quorum_worker
     environment:
       - ENVIRONMENT=${ENVIRONMENT:-development}
-      - DATABASE_URL=postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgrespassword}@db:5432/${POSTGRES_DB:-docintel}
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgrespassword}@db:5432/${POSTGRES_DB:-quorum}
       - RABBITMQ_HOST=rabbitmq
       - RABBITMQ_PORT=5672
       - RABBITMQ_USER=${RABBITMQ_USER:-guest}
@@ -169,7 +169,7 @@ services:
       - MINIO_ENDPOINT=minio:9000
       - MINIO_ACCESS_KEY=${MINIO_ACCESS_KEY:-minioadmin}
       - MINIO_SECRET_KEY=${MINIO_SECRET_KEY:-minioadmin}
-      - MINIO_BUCKET=${MINIO_BUCKET:-docintel-uploads}
+      - MINIO_BUCKET=${MINIO_BUCKET:-quorum-uploads}
       - OLLAMA_BASE_URL=http://ollama:11434
       - OLLAMA_MODEL=${OLLAMA_MODEL:-llama3.1:8b}
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
@@ -195,7 +195,7 @@ services:
     build:
       context: ./frontend
       dockerfile: Dockerfile
-    container_name: doc_intel_frontend
+    container_name: quorum_frontend
     ports:
       - "3000:3000"
     environment:

@@ -1,5 +1,5 @@
 # ============================================================================
-# DocIntel AI Platform - Frontend Dockerfile (Multi-Stage)
+# Quorum frontend (Next.js standalone), built with frontend/ as the context
 # ============================================================================
 # Stage 1 (deps):    Install Node.js dependencies
 # Stage 2 (builder): Build the Next.js application
@@ -8,8 +8,8 @@
 # Prerequisites:
 #   Ensure next.config.js/ts has: output: 'standalone'
 #
-# Build:  docker build -t docintel-frontend ./frontend
-# Run:    docker run -p 3000:3000 docintel-frontend
+# Build:  docker build -t quorum-frontend ./frontend
+# Run:    docker run -p 3000:3000 quorum-frontend
 # ============================================================================
 
 # --------------------------------------------------------------------------
@@ -59,9 +59,9 @@ RUN npm run build
 FROM node:20-alpine AS runner
 
 LABEL maintainer="Aaditya Uniyal" \
-      org.opencontainers.image.title="DocIntel Frontend" \
-      org.opencontainers.image.description="Next.js frontend for the DocIntel AI platform" \
-      org.opencontainers.image.source="https://github.com/AadityaUniyal/Googi"
+      org.opencontainers.image.title="Quorum frontend" \
+      org.opencontainers.image.description="Next.js frontend for Quorum" \
+      org.opencontainers.image.source="https://github.com/AadityaUniyal/Quorum-"
 
 WORKDIR /app
 

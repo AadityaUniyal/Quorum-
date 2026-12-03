@@ -1,5 +1,7 @@
 # ============================================================================
-# Quorum OS Backend Dockerfile (Multi-Stage, Context-Agnostic)
+# Quorum backend image, built from the repository root (used by Render).
+# backend/Dockerfile is the same image built with backend/ as the context
+# (docker-compose, CI).
 # ============================================================================
 
 # --------------------------------------------------------------------------
@@ -22,8 +24,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 
-# Copy requirements from build context root
-COPY requirements.txt ./
+COPY backend/requirements.txt ./
 RUN pip install --no-cache-dir --upgrade pip setuptools wheel \
     && pip install --no-cache-dir -r requirements.txt
 
@@ -57,11 +58,8 @@ WORKDIR /app
 # Copy the virtual environment from the builder stage
 COPY --from=builder /opt/venv /opt/venv
 
-# Copy application code
-COPY --chown=appuser:appuser . .
-
-# Normalize paths if build context was repository root
-RUN if [ -d "backend/app" ]; then cp -r backend/* . && rm -rf backend; fi
+# Copy the backend only (the frontend is deployed separately)
+COPY --chown=appuser:appuser backend/ .
 
 # Create uploads directory
 RUN mkdir -p /app/uploads && chown -R appuser:appuser /app
@@ -70,5 +68,5 @@ USER appuser
 
 EXPOSE 10000
 
-# Run the FastAPI application with dynamic PORT binding via bulletproof entrypoint
+# entrypoint.py runs migrations, then serves the API on $PORT
 CMD ["python", "entrypoint.py"]

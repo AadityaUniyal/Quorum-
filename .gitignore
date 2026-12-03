@@ -45,7 +45,6 @@ chroma_db/
 *.db-journal
 *.sqlite
 *.sqlite3
-googi_dev.db
 test_e2e.db
 test.db
 local_test.db
