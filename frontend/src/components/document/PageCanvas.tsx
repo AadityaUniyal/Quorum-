@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { clsx } from 'clsx';
 import type { ExtractedField } from '@/lib/api';
-import { fieldLabel, fieldState, STATE_META } from './fields';
+import { fieldLabel, fieldState } from './fields';
 
 const BOX_TONE = {
   accepted: 'border-[#30d158]/70 bg-[#30d158]/[0.08]',
@@ -81,7 +81,10 @@ export function PageCanvas({
                   id={`box-${f.field_key}`}
                   type="button"
                   onClick={() => onSelect(f.field_key)}
-                  aria-label={`${fieldLabel(f.field_key)}: ${STATE_META[state].label}`}
+                  // A pointer shortcut sized to the printed text. Keyboard and screen-reader users get the same
+                  // action from the full-size row in the Fields list (WCAG 2.5.8 "equivalent"), without duplicates.
+                  tabIndex={-1}
+                  aria-hidden="true"
                   className={clsx(
                     'absolute rounded-[3px] border-[1.5px] transition-[box-shadow,opacity] duration-150',
                     BOX_TONE[state],

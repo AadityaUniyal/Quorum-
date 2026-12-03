@@ -108,7 +108,7 @@ export default function DocumentsPage() {
               value={q}
               onChange={(e) => setQ(e.target.value)}
               placeholder="File name"
-              className="h-8 w-44 rounded-md border border-white/[0.08] bg-transparent pl-8 pr-2 text-[13px] text-white placeholder:text-zinc-600 focus:border-white/25 focus:outline-none"
+              className="h-8 w-44 rounded-md border border-white/[0.08] bg-transparent pl-8 pr-2 text-[13px] text-white placeholder:text-zinc-500 focus:border-white/25 focus:outline-none"
             />
           </label>
           <button
@@ -141,7 +141,7 @@ export default function DocumentsPage() {
       <div className="mt-4 overflow-hidden rounded-xl border border-white/[0.06] bg-[#0a0a0a]">
         {list.isLoading ? (
           <div className="flex justify-center py-16">
-            <Loader2 className="h-5 w-5 animate-spin text-zinc-600" />
+            <Loader2 className="h-5 w-5 animate-spin text-zinc-500" />
           </div>
         ) : shown.length === 0 ? (
           <div className="flex flex-col items-center gap-3 py-16 text-center">

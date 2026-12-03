@@ -63,7 +63,7 @@ export function Closing() {
             <BrandLogo size="sm" showWordmark={false} />
             <span>
               Quorum · built by{' '}
-              <a href="https://github.com/AadityaUniyal" target="_blank" rel="noreferrer" className="text-zinc-300 hover:text-white">
+              <a href="https://github.com/AadityaUniyal" target="_blank" rel="noreferrer" className="text-zinc-300 underline decoration-white/30 underline-offset-2 hover:text-white hover:decoration-white">
                 Aaditya Uniyal
               </a>
             </span>

@@ -34,7 +34,7 @@ function Stat({ label, value, hint, tone }: { label: string; value: React.ReactN
     <div className="rounded-xl border border-white/[0.06] bg-[#0a0a0a] p-4">
       <dt className="text-[12px] text-zinc-500">{label}</dt>
       <dd className={clsx('tabular mt-1.5 text-[28px] font-semibold leading-none tracking-[-0.02em]', tone ?? 'text-white')}>{value}</dd>
-      {hint && <p className="mt-2 text-[12px] text-zinc-500">{hint}</p>}
+      {hint && <dd className="mt-2 text-[12px] text-zinc-500">{hint}</dd>}
     </div>
   );
 }
@@ -66,7 +66,7 @@ export default function OverviewPage() {
   if (isLoading) {
     return (
       <div className="flex h-full items-center justify-center">
-        <Loader2 className="h-5 w-5 animate-spin text-zinc-600" />
+        <Loader2 className="h-5 w-5 animate-spin text-zinc-500" />
       </div>
     );
   }
@@ -192,7 +192,7 @@ export default function OverviewPage() {
                     </div>
                   ))}
                 </div>
-                <div className="mt-2 flex justify-between text-[11px] text-zinc-600">
+                <div className="mt-2 flex justify-between text-[11px] text-zinc-500">
                   <span>{days[0]?.date}</span>
                   <span>{days[days.length - 1]?.date}</span>
                 </div>

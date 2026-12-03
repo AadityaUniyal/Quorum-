@@ -8,7 +8,7 @@ export function Stat({ label, value, hint, tone }: { label: string; value: React
     <div className="rounded-xl border border-white/[0.06] bg-[#0a0a0a] p-4">
       <dt className="text-[12px] text-zinc-500">{label}</dt>
       <dd className={clsx('tabular mt-1.5 text-[28px] font-semibold leading-none tracking-[-0.02em]', tone ?? 'text-white')}>{value}</dd>
-      {hint && <p className="mt-2 text-[12px] leading-snug text-zinc-500">{hint}</p>}
+      {hint && <dd className="mt-2 text-[12px] leading-snug text-zinc-500">{hint}</dd>}
     </div>
   );
 }

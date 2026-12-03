@@ -23,6 +23,11 @@ export const metadata: Metadata = {
     siteName: "Quorum",
     type: "website",
   },
+  twitter: {
+    card: "summary_large_image",
+    title: "Quorum: every number on the invoice, proven",
+    description: "Traces every figure to the page, re-does the arithmetic, and only approves what it can prove.",
+  },
 };
 
 export const viewport: Viewport = {

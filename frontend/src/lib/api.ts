@@ -334,6 +334,25 @@ export async function fetchWhileWaking(url: string, init: RequestInit = {}): Pro
   }
 }
 
+/**
+ * A sentence a person can act on, never "Request failed (500)". The server's own reason wins when it gave one
+ * (it is written for users); validation errors name the first field; otherwise the status decides.
+ */
+export function describeFailure(status: number, detail: unknown): string {
+  if (typeof detail === "string" && detail.trim() && status < 500) return detail;
+  if (Array.isArray(detail) && detail.length) {
+    const first = detail[0] as { loc?: unknown[]; msg?: string };
+    const field = Array.isArray(first.loc) ? String(first.loc[first.loc.length - 1]).replace(/_/g, " ") : "";
+    if (first.msg) return field ? `${field[0].toUpperCase()}${field.slice(1)}: ${first.msg}` : first.msg;
+  }
+  if (status === 413) return "That file is too large to upload.";
+  if (status === 429) return "Too many attempts in a short time. Wait a minute and try again.";
+  if (status === 403) return "You don't have access to this.";
+  if (status === 404) return "That item no longer exists. It may have been deleted.";
+  if (status >= 500) return "Quorum's server hit a problem. Try again in a moment.";
+  return "Something went wrong. Try again.";
+}
+
 async function request<T>(path: string, options: RequestInit = {}, retried = false): Promise<T> {
   const headers = new Headers(options.headers || {});
   if (!(options.body instanceof FormData) && !headers.has("Content-Type")) {
@@ -347,11 +366,16 @@ async function request<T>(path: string, options: RequestInit = {}, retried = fal
     }
   }
 
-  const response = await fetchWhileWaking(`${getApiBaseUrl()}${path}`, {
-    ...options,
-    headers,
-    credentials: "include",
-  });
+  let response: Response;
+  try {
+    response = await fetchWhileWaking(`${getApiBaseUrl()}${path}`, {
+      ...options,
+      headers,
+      credentials: "include",
+    });
+  } catch {
+    throw new Error("Can't reach Quorum's server. Check your connection and try again.");
+  }
 
   if (response.status === 401) {
     // Login attempts: surface the server's reason ("Invalid email or password", "2FA code required")
@@ -369,8 +393,7 @@ async function request<T>(path: string, options: RequestInit = {}, retried = fal
 
   if (!response.ok) {
     const errData = await response.json().catch(() => ({}));
-    const detail = typeof errData.detail === "string" ? errData.detail : null;
-    throw new Error(detail || `Request failed (${response.status})`);
+    throw new Error(describeFailure(response.status, errData.detail));
   }
 
   if (response.status === 204) {
@@ -719,7 +742,10 @@ export const api = {
     };
     let response = await send();
     if (response.status === 401 && (await tryRefreshSession())) response = await send();
-    if (!response.ok) throw new Error(`Export failed (HTTP ${response.status})`);
+    if (!response.ok) {
+      const errData = await response.json().catch(() => ({}));
+      throw new Error(`Export failed. ${describeFailure(response.status, errData.detail)}`);
+    }
     return response.blob();
   },
 
@@ -736,7 +762,7 @@ export const api = {
     return request(`/api/analytics/audit-logs?limit=${limit}`);
   },
 
-  getSpendByVendor: async (days: number = 30): Promise<{ vendor_name: string; invoice_count: number; total_spend: number; avg_invoice_value: number; confidence: number }[]> => {
+  getSpendByVendor: async (days: number = 30): Promise<{ vendor_name: string; currency: string | null; invoice_count: number; without_total: number; total_spend: number; avg_invoice_value: number; confidence: number }[]> => {
     return request(`/api/analytics/spend-by-vendor?days=${days}`);
   },
 

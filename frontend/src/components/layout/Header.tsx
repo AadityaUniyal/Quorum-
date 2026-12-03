@@ -96,7 +96,7 @@ export const Header: React.FC = () => {
                     >
                       <div className="text-[13px] text-zinc-100">{n.title}</div>
                       <div className="mt-0.5 text-[12px] text-zinc-400">{n.message}</div>
-                      <div className="mt-1 text-[11px] text-zinc-600">
+                      <div className="mt-1 text-[11px] text-zinc-500">
                         {ago(n.created_at)}
                       </div>
                     </button>

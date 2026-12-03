@@ -310,13 +310,18 @@ export function ProofStory() {
                 <li
                   key={s.n}
                   aria-current={i === step ? 'step' : undefined}
-                  className={clsx(
-                    'transition-opacity duration-500',
-                    i === step ? 'opacity-100' : 'max-lg:sr-only lg:opacity-25',
-                  )}
+                  className={clsx(i !== step && 'max-lg:sr-only')}
                 >
-                  <p className="font-mono text-[12px] tabular text-[#2997ff]">{s.n}</p>
-                  <h3 className="mt-1 text-[clamp(1.25rem,2.4vw,1.75rem)] font-semibold leading-tight tracking-[-0.02em] text-white">
+                  {/* Inactive steps are dimmed with a colour, not opacity, so they stay above 4.5:1 contrast. */}
+                  <p className={clsx('font-mono text-[12px] tabular transition-colors duration-500', i === step ? 'text-[#2997ff]' : 'text-zinc-500')}>
+                    {s.n}
+                  </p>
+                  <h3
+                    className={clsx(
+                      'mt-1 text-[clamp(1.25rem,2.4vw,1.75rem)] font-semibold leading-tight tracking-[-0.02em] transition-colors duration-500',
+                      i === step ? 'text-white' : 'text-zinc-500',
+                    )}
+                  >
                     {s.title}
                   </h3>
                   <p className={clsx('text-pretty mt-1.5 max-w-md text-[14px] leading-snug text-zinc-400 sm:text-[15px] sm:leading-relaxed lg:mt-2', i !== step && 'lg:hidden')}>
@@ -330,7 +335,7 @@ export function ProofStory() {
               <InvoicePaper override={phase === 5 ? { 'v-tot': { text: TAMPERED_TOTAL, color: RED } } : undefined}>
                 <Overlays phase={phase} progress={scrollYProgress} />
               </InvoicePaper>
-              <p className="mt-2 hidden text-center text-[11px] text-zinc-600 sm:block">
+              <p className="mt-2 hidden text-center text-[11px] text-zinc-500 sm:block">
                 Sample invoice. Probabilities are this model&apos;s output for it.
               </p>
             </div>

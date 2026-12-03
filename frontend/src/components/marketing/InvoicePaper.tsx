@@ -2,7 +2,7 @@ import React from 'react';
 import clsx from 'clsx';
 import { LINES, RULES } from './invoice';
 
-const TONE = { ink: '#1d1d1f', soft: '#5b5b60', faint: '#8e8e93' } as const;
+const TONE = { ink: '#1d1d1f', soft: '#5b5b60', faint: '#6e6e73' } as const;
 
 /**
  * The paper itself. Purely presentational and aria-hidden: the surrounding section describes in text

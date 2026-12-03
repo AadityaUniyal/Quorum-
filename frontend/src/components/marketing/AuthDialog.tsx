@@ -46,7 +46,7 @@ function Field({
         id={id}
         {...input}
         className={clsx(
-          'h-11 rounded-xl border border-white/10 bg-white/[0.04] px-3.5 text-[15px] text-white placeholder:text-zinc-600',
+          'h-11 rounded-xl border border-white/10 bg-white/[0.04] px-3.5 text-[15px] text-white placeholder:text-zinc-500',
           'outline-none transition-colors focus:border-[#2997ff] focus:bg-white/[0.06]',
           input.className,
         )}

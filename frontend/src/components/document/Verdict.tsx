@@ -85,7 +85,7 @@ export function Verdict({ smt, fields, currency }: { smt?: Smt | null; fields: E
         ).map(([k, v, c]) => (
           <div key={k}>
             <dt className="text-[11px] text-zinc-500">{k}</dt>
-            <dd className={clsx('tabular text-[17px] font-semibold', v ? c : 'text-zinc-600')}>{v}</dd>
+            <dd className={clsx('tabular text-[17px] font-semibold', v ? c : 'text-zinc-500')}>{v}</dd>
           </div>
         ))}
       </dl>

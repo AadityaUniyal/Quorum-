@@ -125,6 +125,16 @@ function SearchInner() {
 
   const { data: bookmarks = [] } = useQuery({ queryKey: ['bookmarks'], queryFn: api.listBookmarks });
 
+  // One-click starting points taken from the user's own documents, so they always return something.
+  const { data: vendorNames = [] } = useQuery({
+    queryKey: ['spend-by-vendor', 90],
+    queryFn: () => api.getSpendByVendor(90),
+    enabled: !q,
+    staleTime: 60_000,
+    select: (rows) => [...new Set(rows.map((r) => r.vendor_name))],
+  });
+  const examples = vendorNames.length ? [...vendorNames.slice(0, 3), 'total due'] : [];
+
   const saveBookmark = useMutation({
     mutationFn: () => api.createBookmark(bookmarkName.trim() || q, q, { mode, category }),
     onSuccess: () => {
@@ -187,7 +197,7 @@ function SearchInner() {
             list="search-suggestions"
             autoComplete="off"
             placeholder={mode === 'semantic' ? 'late payment penalty' : 'Vendor name, invoice number, a phrase'}
-            className="h-9 w-full rounded-md border border-white/[0.08] bg-[#0a0a0a] pl-8 pr-3 text-[13px] text-white placeholder:text-zinc-600 focus:border-[#2997ff]/60 focus:outline-none"
+            className="h-9 w-full rounded-md border border-white/[0.08] bg-[#0a0a0a] pl-8 pr-3 text-[13px] text-white placeholder:text-zinc-500 focus:border-[#2997ff]/60 focus:outline-none"
           />
           <datalist id="search-suggestions">
             {suggestions.map((s) => (
@@ -240,10 +250,27 @@ function SearchInner() {
           {!q ? (
             <Panel title="Saved searches">
               {bookmarks.length === 0 ? (
-                <p className="px-4 py-6 text-[13px] leading-relaxed text-zinc-500">
-                  Search the text of every document you can see. Results open the document, and you can tick a few to ask
-                  a question about them. Searches you save appear here.
-                </p>
+                <div className="px-4 py-6">
+                  <p className="text-[13px] leading-relaxed text-zinc-500">
+                    Search the text of every document you can see. Results open the document, and you can tick a few to ask
+                    a question about them. Searches you save appear here.
+                  </p>
+                  {examples.length > 0 && (
+                    <div className="mt-4 flex flex-wrap items-center gap-2">
+                      <span className="text-[12px] text-zinc-500">Try</span>
+                      {examples.map((ex) => (
+                        <button
+                          key={ex}
+                          type="button"
+                          onClick={() => go({ q: ex })}
+                          className="rounded-full border border-white/10 px-3 py-1 text-[12px] text-zinc-300 hover:border-white/20 hover:bg-white/[0.04] hover:text-white"
+                        >
+                          {ex}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
               ) : (
                 <ul className="divide-y divide-white/[0.04]">
                   {bookmarks.map((b) => (
@@ -311,7 +338,7 @@ function SearchInner() {
             >
               {results.isLoading ? (
                 <div className="flex justify-center py-16">
-                  <Loader2 className="h-5 w-5 animate-spin text-zinc-600" aria-label="Searching" />
+                  <Loader2 className="h-5 w-5 animate-spin text-zinc-500" aria-label="Searching" />
                 </div>
               ) : results.isError ? (
                 <div className="flex flex-col items-center gap-3 px-4 py-12 text-center">
@@ -391,7 +418,7 @@ function SearchInner() {
                 onChange={(e) => setBookmarkName(e.target.value)}
                 placeholder={q}
                 autoFocus
-                className="mt-1.5 h-9 w-full rounded-md border border-white/[0.08] bg-transparent px-2.5 text-[13px] text-white placeholder:text-zinc-600 focus:border-[#2997ff]/60 focus:outline-none"
+                className="mt-1.5 h-9 w-full rounded-md border border-white/[0.08] bg-transparent px-2.5 text-[13px] text-white placeholder:text-zinc-500 focus:border-[#2997ff]/60 focus:outline-none"
               />
               <div className="mt-5 flex justify-end gap-2">
                 <Dialog.Close className="h-9 rounded-md px-3 text-[13px] text-zinc-300 hover:bg-white/[0.06]">Cancel</Dialog.Close>

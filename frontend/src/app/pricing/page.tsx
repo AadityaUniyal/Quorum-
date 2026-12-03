@@ -11,6 +11,7 @@ export const metadata: Metadata = {
   title: 'Pricing',
   description:
     'Quorum is free while it is in preview, and open source under the MIT licence so you can run it on your own servers.',
+  alternates: { canonical: '/pricing' },
 };
 
 const REPO = 'https://github.com/AadityaUniyal/Quorum-';
@@ -60,7 +61,7 @@ const FAQ: { q: string; a: React.ReactNode }[] = [
         On 326 held-out real receipts (ICDAR-2019 SROIE), it removed 45.3% of human field checks while staying at least
         98.6% precise on the fields it accepted on its own. Company names were right 60.4% of the time, so they always go
         to a person. These are Malaysian receipts; other documents need their own validation.{' '}
-        <a href={EVAL_URL} target="_blank" rel="noreferrer" className="text-[#2997ff] hover:underline">
+        <a href={EVAL_URL} target="_blank" rel="noreferrer" className="text-[#2997ff] underline decoration-[#2997ff]/40 underline-offset-2 hover:decoration-[#2997ff]">
           Read how it was measured
         </a>
         .
@@ -72,7 +73,7 @@ const FAQ: { q: string; a: React.ReactNode }[] = [
     a: (
       <>
         Yes. The{' '}
-        <a href={LICENSE_URL} target="_blank" rel="noreferrer" className="text-[#2997ff] hover:underline">
+        <a href={LICENSE_URL} target="_blank" rel="noreferrer" className="text-[#2997ff] underline decoration-[#2997ff]/40 underline-offset-2 hover:decoration-[#2997ff]">
           MIT licence
         </a>{' '}
         allows use, modification and redistribution, commercial included, as long as the copyright and licence notice are
@@ -85,7 +86,7 @@ const FAQ: { q: string; a: React.ReactNode }[] = [
     a: (
       <>
         No. There is no paid support and no SLA. Bugs and questions go to{' '}
-        <a href={`${REPO}/issues`} target="_blank" rel="noreferrer" className="text-[#2997ff] hover:underline">
+        <a href={`${REPO}/issues`} target="_blank" rel="noreferrer" className="text-[#2997ff] underline decoration-[#2997ff]/40 underline-offset-2 hover:decoration-[#2997ff]">
           GitHub issues
         </a>
         .

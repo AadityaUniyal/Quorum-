@@ -83,7 +83,7 @@ export function PagesTable({ pages, loading, error }: { pages: CrawledPage[]; lo
               setLimit(STEP);
             }}
             placeholder="URL or title"
-            className="h-8 w-44 rounded-md border border-white/[0.08] bg-transparent pl-8 pr-2 text-[13px] text-white placeholder:text-zinc-600 focus:border-white/25 focus:outline-none"
+            className="h-8 w-44 rounded-md border border-white/[0.08] bg-transparent pl-8 pr-2 text-[13px] text-white placeholder:text-zinc-500 focus:border-white/25 focus:outline-none"
           />
         </label>
         <button
@@ -98,7 +98,7 @@ export function PagesTable({ pages, loading, error }: { pages: CrawledPage[]; lo
 
       {loading ? (
         <div className="flex justify-center py-16">
-          <Loader2 className="h-5 w-5 animate-spin text-zinc-600" aria-label="Loading pages" />
+          <Loader2 className="h-5 w-5 animate-spin text-zinc-500" aria-label="Loading pages" />
         </div>
       ) : error ? (
         <p role="alert" className="px-4 py-6 text-[13px] text-[#ff6961]">
@@ -134,7 +134,7 @@ export function PagesTable({ pages, loading, error }: { pages: CrawledPage[]; lo
                       className="flex min-w-0 items-center gap-1.5 text-zinc-100 group-hover:text-white"
                     >
                       <span className="truncate">{p.title || p.url}</span>
-                      <ExternalLink className="h-3 w-3 shrink-0 text-zinc-600" aria-label="opens in a new tab" />
+                      <ExternalLink className="h-3 w-3 shrink-0 text-zinc-500" aria-label="opens in a new tab" />
                     </a>
                     <span className="block truncate text-[12px] text-zinc-500">{p.url}</span>
                   </td>

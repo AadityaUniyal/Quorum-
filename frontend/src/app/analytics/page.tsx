@@ -26,6 +26,8 @@ interface Vendor {
   without_total?: number;
   total_spend: number;
   avg_invoice_value: number;
+  /** ISO code read from the invoices; one row per vendor and currency, so amounts are never mixed */
+  currency?: string | null;
 }
 
 function Stat({ label, value, hint, tone }: { label: string; value: React.ReactNode; hint?: string; tone?: string }) {
@@ -33,7 +35,7 @@ function Stat({ label, value, hint, tone }: { label: string; value: React.ReactN
     <div className="rounded-xl border border-white/[0.06] bg-[#0a0a0a] p-4">
       <dt className="text-[12px] text-zinc-500">{label}</dt>
       <dd className={clsx('tabular mt-1.5 text-[28px] font-semibold leading-none tracking-[-0.02em]', tone ?? 'text-white')}>{value}</dd>
-      {hint && <p className="mt-2 text-[12px] text-zinc-500">{hint}</p>}
+      {hint && <dd className="mt-2 text-[12px] text-zinc-500">{hint}</dd>}
     </div>
   );
 }
@@ -85,7 +87,7 @@ function Tabs<T extends string | number>({
 function Spinner() {
   return (
     <div className="flex justify-center py-12">
-      <Loader2 className="h-5 w-5 animate-spin text-zinc-600" aria-label="Loading" />
+      <Loader2 className="h-5 w-5 animate-spin text-zinc-500" aria-label="Loading" />
     </div>
   );
 }
@@ -104,8 +106,10 @@ function parseFlag(title: string, message: string) {
 
 function vendorCsv(rows: Vendor[]) {
   const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const head = ['vendor', 'invoices', 'total_as_read', 'average_as_read'];
-  const body = rows.map((v) => [v.vendor_name, v.invoice_count, v.total_spend.toFixed(2), v.avg_invoice_value.toFixed(2)].map(esc).join(','));
+  const head = ['vendor', 'currency', 'invoices', 'total_as_read', 'average_as_read'];
+  const body = rows.map((v) =>
+    [v.vendor_name, v.currency ?? '', v.invoice_count, v.total_spend.toFixed(2), v.avg_invoice_value.toFixed(2)].map(esc).join(','),
+  );
   return [head.join(','), ...body].join('\n');
 }
 
@@ -134,14 +138,16 @@ export default function AnalyticsPage() {
 
   const failed = alerts.filter((a) => a.type === 'PRICE_VARIANCE').slice(0, 6);
   const vendorRows: Vendor[] = vendors.data ?? [];
-  const topSpend = Math.max(1, ...vendorRows.map((v) => v.total_spend));
+  // Bars compare vendors within one currency only: a GBP total is not "bigger" than a USD one.
+  const topSpendIn = (code?: string | null) =>
+    Math.max(1, ...vendorRows.filter((v) => (v.currency ?? '') === (code ?? '')).map((v) => v.total_spend));
   const categories = [...(charts?.category_distribution ?? [])].sort((a, b) => b.count - a.count);
   const topCategory = Math.max(1, ...categories.map((c) => c.count));
 
   if (isLoading) {
     return (
       <div className="flex h-full items-center justify-center">
-        <Loader2 className="h-5 w-5 animate-spin text-zinc-600" aria-label="Loading" />
+        <Loader2 className="h-5 w-5 animate-spin text-zinc-500" aria-label="Loading" />
       </div>
     );
   }
@@ -285,7 +291,7 @@ export default function AnalyticsPage() {
                 </thead>
                 <tbody className="divide-y divide-white/[0.04]">
                   {vendorRows.map((v) => (
-                    <tr key={v.vendor_name} className="hover:bg-white/[0.02]">
+                    <tr key={`${v.vendor_name}-${v.currency ?? ''}`} className="hover:bg-white/[0.02]">
                       <td className="py-2.5 pl-4 pr-3">
                         <Link
                           href={`/search?q=${encodeURIComponent(v.vendor_name)}`}
@@ -295,7 +301,7 @@ export default function AnalyticsPage() {
                           {v.vendor_name}
                         </Link>
                         <div className="mt-1.5 h-1 rounded-full bg-white/[0.04]" aria-hidden="true">
-                          <div className="h-1 rounded-full bg-[#2997ff]" style={{ width: `${Math.max(2, (v.total_spend / topSpend) * 100)}%` }} />
+                          <div className="h-1 rounded-full bg-[#2997ff]" style={{ width: `${Math.max(2, (v.total_spend / topSpendIn(v.currency)) * 100)}%` }} />
                         </div>
                       </td>
                       <td className="tabular py-2.5 text-right text-zinc-400">
@@ -306,14 +312,20 @@ export default function AnalyticsPage() {
                           </span>
                         ) : null}
                       </td>
-                      <td className="tabular py-2.5 text-right text-zinc-100">{amount(v.total_spend)}</td>
-                      <td className="tabular hidden py-2.5 pr-4 text-right text-zinc-400 sm:table-cell">{amount(v.avg_invoice_value)}</td>
+                      <td className="tabular py-2.5 text-right text-zinc-100">
+                        {amount(v.total_spend)}
+                        {v.currency && <span className="ml-1 text-[11px] text-zinc-500">{v.currency}</span>}
+                      </td>
+                      <td className="tabular hidden py-2.5 pr-4 text-right text-zinc-400 sm:table-cell">
+                        {amount(v.avg_invoice_value)}
+                        {v.currency && <span className="ml-1 text-[11px] text-zinc-500">{v.currency}</span>}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
               <p className="border-t border-white/[0.06] px-4 py-2.5 text-[12px] text-zinc-500">
-                Top {vendorRows.length} vendors by invoice total as read from each document. Totals still waiting for review are not summed. Currencies are not converted.
+                Top {vendorRows.length} vendors by invoice total as read from each document. Totals still waiting for review are not summed. Each currency has its own row and bar scale; nothing is converted.
               </p>
             </>
           )}

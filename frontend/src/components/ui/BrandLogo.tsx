@@ -85,11 +85,11 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
       {showWordmark && (
         <div className="flex items-center gap-1.5 font-sans tracking-tight">
           <span className={clsx('font-extrabold text-foreground', iconDimensions.text)}>
-            Quo<span className="text-primary font-bold">rum</span>
+            Quo<span className="text-[#2997ff] font-bold">rum</span>
           </span>
           <span
             className={clsx(
-              'font-mono font-bold tracking-wider rounded-md uppercase bg-primary/15 text-primary border border-primary/25',
+              'font-mono font-bold tracking-wider rounded-md uppercase bg-primary/15 text-[#2997ff] border border-primary/25',
               iconDimensions.badge
             )}
           >

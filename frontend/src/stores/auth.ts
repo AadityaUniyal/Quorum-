@@ -61,6 +61,17 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   logout: () => {
+    // A guest has no password, so signing out is a one-way door: say so before it happens.
+    if (
+      get().user?.is_guest &&
+      typeof window !== 'undefined' &&
+      !window.confirm(
+        'Leave this guest workspace? Guests cannot sign back in, and it is deleted within a day. ' +
+          'To keep it, cancel and choose "Keep it: create an account" at the top.',
+      )
+    ) {
+      return;
+    }
     clearLegacyTokens();
     if (typeof window !== 'undefined') {
       localStorage.setItem('docintel_explicit_logout', 'true');

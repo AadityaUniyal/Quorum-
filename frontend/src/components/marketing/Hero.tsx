@@ -46,7 +46,7 @@ export function Hero() {
           <button
             type="button"
             onClick={tryIt}
-            className="inline-flex h-12 items-center rounded-full bg-[#0071e3] px-7 text-[15px] font-medium text-white transition-colors hover:bg-[#0077ed]"
+            className="inline-flex h-12 items-center rounded-full bg-[#0071e3] px-7 text-[15px] font-medium text-white transition-colors hover:bg-[#0066cc]"
           >
             Try it now, no sign-up
           </button>

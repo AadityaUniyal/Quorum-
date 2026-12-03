@@ -79,7 +79,7 @@ export function WebhooksSection() {
 
         {hooks.isLoading ? (
           <div className="flex justify-center py-8">
-            <Loader2 className="h-4 w-4 animate-spin text-zinc-600" />
+            <Loader2 className="h-4 w-4 animate-spin text-zinc-500" />
           </div>
         ) : hooks.isError ? (
           <p className="px-4 py-6 text-[13px] text-[#ff6961]">{errorText(hooks.error, 'Could not load webhooks')}</p>

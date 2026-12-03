@@ -142,7 +142,7 @@ export function AskPanel({
                       {t.citations.map((c, j) => (
                         <li key={j} className="text-[12px]">
                           {c.document_id ? (
-                            <Link href={`/documents/${c.document_id}`} className="text-[#2997ff] hover:underline">
+                            <Link href={`/documents/${c.document_id}`} className="text-[#2997ff] underline decoration-[#2997ff]/40 underline-offset-2 hover:decoration-[#2997ff]">
                               {c.filename}
                             </Link>
                           ) : (
@@ -183,7 +183,7 @@ export function AskPanel({
           disabled={!picked.length}
           rows={2}
           placeholder={picked.length ? 'What is the total on each invoice?' : 'Select documents first'}
-          className="w-full resize-none rounded-md border border-white/[0.08] bg-transparent px-2.5 py-2 text-[13px] text-white placeholder:text-zinc-600 focus:border-[#2997ff]/60 focus:outline-none disabled:opacity-50"
+          className="w-full resize-none rounded-md border border-white/[0.08] bg-transparent px-2.5 py-2 text-[13px] text-white placeholder:text-zinc-500 focus:border-[#2997ff]/60 focus:outline-none disabled:opacity-50"
         />
         <div className="flex items-center justify-between">
           {turns.length > 0 ? (

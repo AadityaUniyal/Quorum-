@@ -48,7 +48,7 @@ export function UsersPanel({ meId }: { meId: string }) {
       <div className="overflow-hidden rounded-xl border border-white/[0.06] bg-[#0a0a0a]">
         {users.isLoading ? (
           <div className="flex justify-center py-16">
-            <Loader2 className="h-5 w-5 animate-spin text-zinc-600" />
+            <Loader2 className="h-5 w-5 animate-spin text-zinc-500" />
           </div>
         ) : users.isError ? (
           <p className="px-4 py-8 text-[13px] text-[#ff6961]">{errorText(users.error, 'Could not load users')}</p>

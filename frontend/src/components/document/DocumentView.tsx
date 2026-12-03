@@ -159,7 +159,7 @@ export function DocumentView({ documentId, mode, onDone }: { documentId: string;
   if (isLoading) {
     return (
       <div className="flex h-full items-center justify-center">
-        <Loader2 className="h-5 w-5 animate-spin text-zinc-600" />
+        <Loader2 className="h-5 w-5 animate-spin text-zinc-500" />
       </div>
     );
   }
@@ -244,7 +244,7 @@ export function DocumentView({ documentId, mode, onDone }: { documentId: string;
               <section aria-label="Fields">
                 <div className="mb-2 flex items-baseline justify-between px-1">
                   <h3 className="text-[13px] font-medium text-zinc-300">Fields</h3>
-                  <span className="text-[11px] text-zinc-600">
+                  <span className="text-[11px] text-zinc-500">
                     <kbd className="font-mono">j</kbd>/<kbd className="font-mono">k</kbd> to move
                     {reviewing && (
                       <>
@@ -306,7 +306,7 @@ export function DocumentView({ documentId, mode, onDone }: { documentId: string;
               )}
 
               {audit?.merkle_provenance?.merkle_root && (
-                <p className="flex items-start gap-2 px-1 text-[11px] leading-relaxed text-zinc-600">
+                <p className="flex items-start gap-2 px-1 text-[11px] leading-relaxed text-zinc-500">
                   <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                   <span>
                     Field values are hashed into a Merkle root ({audit.merkle_provenance.merkle_root.slice(0, 12)}…) so any later
@@ -399,7 +399,7 @@ function FieldRow({
         <span className="text-[12px] text-zinc-500">{fieldLabel(f.field_key)}</span>
         <span className={clsx('ml-auto text-[11px]', meta.tone)}>
           {confirmed && needs ? 'Confirmed by you' : meta.label}
-          {!f.is_modified && edit === undefined && state !== 'missing' && <span className="tabular text-zinc-600"> · {conf}%</span>}
+          {!f.is_modified && edit === undefined && state !== 'missing' && <span className="tabular text-zinc-500"> · {conf}%</span>}
         </span>
       </div>
 
@@ -432,7 +432,7 @@ function FieldRow({
           <p
             className={clsx(
               'min-w-0 flex-1 break-words text-[14px]',
-              state === 'missing' ? 'text-zinc-600' : 'text-zinc-100',
+              state === 'missing' ? 'text-zinc-500' : 'text-zinc-100',
               /amount|subtotal|tax|total|number/.test(f.field_key) && 'tabular font-mono text-[13px]',
             )}
           >
@@ -465,7 +465,7 @@ function FieldRow({
       {reason && <p className="text-pretty mt-1 text-[12px] leading-snug text-zinc-500">{reason}</p>}
       {selected && f.evidence_text && (
         <p className="mt-1.5 rounded-md bg-white/[0.03] px-2 py-1.5 font-mono text-[11px] text-zinc-400">
-          <span className="text-zinc-600">printed as </span>
+          <span className="text-zinc-500">printed as </span>
           {f.evidence_text}
         </p>
       )}

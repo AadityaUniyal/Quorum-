@@ -79,7 +79,7 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
   if (!mounted || !sessionChecked || !isAuthenticated) {
     return (
       <div className="flex h-screen items-center justify-center bg-black" aria-busy="true">
-        <Loader2 className="h-5 w-5 animate-spin text-zinc-600" aria-label="Loading workspace" />
+        <Loader2 className="h-5 w-5 animate-spin text-zinc-500" aria-label="Loading workspace" />
         <WakingNotice />
       </div>
     );

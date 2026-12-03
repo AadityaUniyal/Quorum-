@@ -122,14 +122,14 @@ export function SynonymsSection({ canEdit }: { canEdit: boolean }) {
     <Section
       id="synonyms"
       title="Search synonyms"
-      description={`When query expansion is on in Search, a term also matches these words. Shared by the whole workspace${
-        canEdit ? '.' : '; admins and operators can edit it.'
+      description={`When query expansion is on in Search, a term also matches these words. Shared by every account${
+        canEdit ? '.' : ', so only an admin can edit it.'
       }`}
     >
       <Panel>
         {q.isLoading ? (
           <div className="flex justify-center py-8">
-            <Loader2 className="h-4 w-4 animate-spin text-zinc-600" />
+            <Loader2 className="h-4 w-4 animate-spin text-zinc-500" />
           </div>
         ) : q.isError ? (
           <p className="px-4 py-6 text-[13px] text-[#ff6961]">{errorText(q.error, 'Could not load synonyms')}</p>

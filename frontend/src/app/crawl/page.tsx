@@ -26,7 +26,9 @@ interface Submission {
 
 export default function WebSourcesPage() {
   const role = useAuthStore((s) => s.user?.role ?? '');
-  const canCrawl = CAN_CRAWL.has(role.toUpperCase());
+  const isGuest = useAuthStore((s) => !!s.user?.is_guest);
+  // Guests are blocked by the API too: a crawl fetches other people's sites and outlives a one-day workspace.
+  const canCrawl = CAN_CRAWL.has(role.toUpperCase()) && !isGuest;
   const urlId = useId();
   const depthId = useId();
   const helpId = useId();
@@ -99,7 +101,7 @@ export default function WebSourcesPage() {
                 onChange={(e) => setUrl(e.target.value)}
                 placeholder="https://example.com/invoices"
                 disabled={!canCrawl}
-                className="h-9 w-full rounded-md border border-white/[0.08] bg-transparent px-3 text-[13px] text-white placeholder:text-zinc-600 focus:border-white/25 focus:outline-none disabled:opacity-50"
+                className="h-9 w-full rounded-md border border-white/[0.08] bg-transparent px-3 text-[13px] text-white placeholder:text-zinc-500 focus:border-white/25 focus:outline-none disabled:opacity-50"
               />
             </div>
             <div className="flex flex-col gap-1.5">
@@ -131,13 +133,17 @@ export default function WebSourcesPage() {
           <p id={helpId} className="text-[12px] leading-relaxed text-zinc-500">
             Fetches HTML pages on the same domain, plus any listed in its sitemap.xml, and skips anything robots.txt disallows.
             Page text is indexed so it shows up in{' '}
-            <Link href="/search" className="text-[#2997ff] hover:underline">
+            <Link href="/search" className="text-[#2997ff] underline decoration-[#2997ff]/40 underline-offset-2 hover:decoration-[#2997ff]">
               Search
             </Link>
             . PDFs and other files linked from those pages are not downloaded; upload them to have them checked.
           </p>
           {!canCrawl && (
-            <p className="text-[12px] text-[#ff9f0a]">Only admins and operators can start a crawl. You can still browse what has been indexed.</p>
+            <p className="text-[12px] text-[#ff9f0a]">
+              {isGuest
+                ? 'Guest workspaces cannot start crawls. Create an account from the banner at the top to crawl a site.'
+                : 'Only admins and operators can start a crawl. You can still browse what has been indexed.'}
+            </p>
           )}
         </form>
       </Panel>

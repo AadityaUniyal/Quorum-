@@ -44,7 +44,7 @@ export function GuestBanner() {
   };
 
   const input =
-    'h-10 w-full rounded-lg border border-white/10 bg-white/[0.04] px-3 text-[14px] text-white outline-none placeholder:text-zinc-600 focus:border-[#2997ff]';
+    'h-10 w-full rounded-lg border border-white/10 bg-white/[0.04] px-3 text-[14px] text-white outline-none placeholder:text-zinc-500 focus:border-[#2997ff]';
 
   return (
     <>

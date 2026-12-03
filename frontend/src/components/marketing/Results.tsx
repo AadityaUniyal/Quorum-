@@ -62,11 +62,12 @@ export function Results() {
         <dl className="mt-14 grid gap-px overflow-hidden rounded-3xl bg-black/[0.08] sm:grid-cols-2 lg:grid-cols-4">
           {STATS.map((s) => (
             <div key={s.label} className="flex flex-col bg-white p-7 sm:p-8">
+              {/* dt comes first in the markup (a valid term/description group); CSS order puts the number on top. */}
+              <dt className="order-2 mt-4 text-[17px] font-medium leading-snug">{s.label}</dt>
               <dd className="order-1 text-[clamp(2.75rem,5vw,3.75rem)] font-semibold leading-none tracking-[-0.04em]">
                 <CountUp to={s.value} suffix={s.suffix} />
               </dd>
-              <dt className="order-2 mt-4 text-[17px] font-medium leading-snug">{s.label}</dt>
-              <p className="order-3 mt-1.5 text-[14px] leading-snug text-[#6e6e73]">{s.note}</p>
+              <dd className="order-3 mt-1.5 text-[14px] leading-snug text-[#6e6e73]">{s.note}</dd>
             </div>
           ))}
         </dl>

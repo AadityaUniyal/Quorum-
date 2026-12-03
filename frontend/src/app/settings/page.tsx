@@ -17,13 +17,13 @@ export default function SettingsPage() {
   if (!user) {
     return (
       <div className="flex h-full items-center justify-center">
-        <Loader2 className="h-5 w-5 animate-spin text-zinc-600" />
+        <Loader2 className="h-5 w-5 animate-spin text-zinc-500" />
       </div>
     );
   }
 
   const isAdmin = user.role === 'ADMIN';
-  const canEditSynonyms = isAdmin || user.role === 'OPERATOR';
+  const canEditSynonyms = isAdmin; // one dictionary for every account, so only admins change it
   const full = !user.is_guest; // guest workspaces are temporary: no credentials, 2FA or keys
 
   const nav = [

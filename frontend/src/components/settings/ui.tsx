@@ -7,7 +7,7 @@ import { Loader2 } from 'lucide-react';
 /** Shared form primitives for Settings and Admin. Plain elements, one look. */
 
 export const inputCls =
-  'h-9 w-full rounded-md border border-white/[0.1] bg-black px-3 text-[14px] text-white placeholder:text-zinc-600 focus:border-[#2997ff] focus:outline-none disabled:opacity-50';
+  'h-9 w-full rounded-md border border-white/[0.1] bg-black px-3 text-[14px] text-white placeholder:text-zinc-500 focus:border-[#2997ff] focus:outline-none disabled:opacity-50';
 
 export const btnPrimary =
   'inline-flex h-9 items-center justify-center gap-1.5 rounded-md bg-white px-4 text-[13px] font-medium text-black hover:opacity-90 disabled:opacity-40';

@@ -51,7 +51,7 @@ function ReviewInner() {
         <ul className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
           {isLoading && (
             <li className="flex justify-center py-10">
-              <Loader2 className="h-4 w-4 animate-spin text-zinc-600" />
+              <Loader2 className="h-4 w-4 animate-spin text-zinc-500" />
             </li>
           )}
           {queue.map((d) => (

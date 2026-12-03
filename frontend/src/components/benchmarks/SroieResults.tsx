@@ -54,7 +54,7 @@ export function SroieResults() {
       <p className="max-w-3xl text-[13px] leading-relaxed text-zinc-400">
         Held-out test split of ICDAR-2019 SROIE: {SPLIT.test} real scanned receipts the system was never tuned on, run once after
         the code was frozen. Fields are counted right only when they match the label exactly.{' '}
-        <a href={EVAL_URL} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-[#2997ff] hover:underline">
+        <a href={EVAL_URL} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-[#2997ff] underline decoration-[#2997ff]/40 underline-offset-2 hover:decoration-[#2997ff]">
           Full write-up <ArrowUpRight className="h-3 w-3" />
         </a>
       </p>
@@ -182,7 +182,7 @@ export function SroieResults() {
                     {s.term === 'Dataset' && (
                       <>
                         {' '}
-                        <a href={DATASET_URL} target="_blank" rel="noreferrer" className="text-[#2997ff] hover:underline">
+                        <a href={DATASET_URL} target="_blank" rel="noreferrer" className="text-[#2997ff] underline decoration-[#2997ff]/40 underline-offset-2 hover:decoration-[#2997ff]">
                           Source
                         </a>
                       </>
@@ -201,7 +201,7 @@ export function SroieResults() {
         </pre>
         <p className="border-t border-white/[0.06] px-4 py-3 text-[12px] text-zinc-500">
           Needs the SROIE data downloaded separately; it is not included in the repository.{' '}
-          <a href={EVAL_URL} target="_blank" rel="noreferrer" className="text-[#2997ff] hover:underline">
+          <a href={EVAL_URL} target="_blank" rel="noreferrer" className="text-[#2997ff] underline decoration-[#2997ff]/40 underline-offset-2 hover:decoration-[#2997ff]">
             Read the full evaluation
           </a>
         </p>

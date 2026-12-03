@@ -112,7 +112,7 @@ export function TryIt() {
               const done = at > i;
               const active = at === i;
               return (
-                <li key={s.key} className={clsx('flex items-center gap-3 text-[14px]', done || active ? 'text-zinc-100' : 'text-zinc-600')}>
+                <li key={s.key} className={clsx('flex items-center gap-3 text-[14px]', done || active ? 'text-zinc-100' : 'text-zinc-500')}>
                   <span
                     className={clsx(
                       'grid h-5 w-5 shrink-0 place-items-center rounded-full border',
@@ -139,7 +139,7 @@ export function TryIt() {
               type="button"
               onClick={run}
               disabled={running}
-              className="flex h-11 flex-1 items-center justify-center gap-2 rounded-full bg-[#0071e3] text-[15px] font-medium text-white transition-colors hover:bg-[#0077ed] disabled:opacity-70"
+              className="flex h-11 flex-1 items-center justify-center gap-2 rounded-full bg-[#0071e3] text-[15px] font-medium text-white transition-colors hover:bg-[#0066cc] disabled:opacity-70"
             >
               {running && <Loader2 className="h-4 w-4 animate-spin" />}
               {running ? 'Working…' : error ? 'Try again' : 'Start again'}

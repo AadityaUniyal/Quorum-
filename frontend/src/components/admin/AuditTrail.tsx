@@ -92,7 +92,7 @@ export function AuditTrail() {
               value={q}
               onChange={(e) => setQ(e.target.value)}
               placeholder="Person, action, document"
-              className="h-8 w-56 rounded-md border border-white/[0.08] bg-transparent pl-8 pr-2 text-[13px] text-white placeholder:text-zinc-600 focus:border-[#2997ff] focus:outline-none"
+              className="h-8 w-56 rounded-md border border-white/[0.08] bg-transparent pl-8 pr-2 text-[13px] text-white placeholder:text-zinc-500 focus:border-[#2997ff] focus:outline-none"
             />
           </label>
           <button
@@ -109,7 +109,7 @@ export function AuditTrail() {
       <div className="mt-4 overflow-hidden rounded-xl border border-white/[0.06] bg-[#0a0a0a]">
         {logs.isLoading ? (
           <div className="flex justify-center py-16">
-            <Loader2 className="h-5 w-5 animate-spin text-zinc-600" />
+            <Loader2 className="h-5 w-5 animate-spin text-zinc-500" />
           </div>
         ) : logs.isError ? (
           <p className="px-4 py-8 text-[13px] text-[#ff6961]">{errorText(logs.error, 'Could not load the audit trail')}</p>
